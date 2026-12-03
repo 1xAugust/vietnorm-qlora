@@ -8,7 +8,7 @@ File này là nguồn duy nhất cho tiến độ và các hạng mục nghiên 
 - [ ] Xác minh QLoRA training end-to-end trên Colab T4 và cố định dependency versions
 - [ ] Tái lập untuned Qwen baseline trên held-out test
 - [ ] Training LoRA adapters với các nested subset 1k/3k/5k
-- [ ] Triển khai ERR token-aligned tương thích bài báo kèm test
+- [x] Triển khai ERR token-aligned theo đặc tả dự án kèm test (chưa chứng minh tương thích bài báo)
 - [ ] Xây dựng semantic-preservation test set và unchanged-sentence test
 - [ ] Bổ sung kết quả thật có thể tái lập, tagged release đầu tiên, Colab notebook và demo
 - [ ] Ghi nhận hoạt động bảo trì và review Pull Request từ cộng đồng

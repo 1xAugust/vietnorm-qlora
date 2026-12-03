@@ -194,7 +194,7 @@ Ví dụ C02: V04 (`D_b=2, D_s=0`) và V09 (`D_b=0, D_s=2`) ⇒ ERR = (2−2)/2 
 
 - [x] **Quy ước 1** — duyệt có sửa: NFC, whitespace, phân biệt hoa/thường.
 - [x] **Quy ước 2** — duyệt có sửa: TER thô, ERR theo mức giảm edit distance, không clipping.
-- [x] **Quy ước 3** — bác cách gộp event liền kề; yêu cầu event theo từng token và alignment tất định. Thuật toán cụ thể ở mục 4.2–4.3 là đề xuất đáp ứng yêu cầu đó, **được xem xét khi review PR #22**.
+- [x] **Quy ước 3** — bác cách gộp event liền kề; yêu cầu event theo từng token và alignment tất định. Thuật toán cụ thể ở mục 4.2–4.3 được maintainer chấp nhận ngày 2026-12-03.
 - [x] **Quy ước 4** — duyệt.
 - [x] **Quy ước 5** — duyệt có sửa: `null` ở cả hai trường hợp.
 - [x] **Quy ước 6** — duyệt.

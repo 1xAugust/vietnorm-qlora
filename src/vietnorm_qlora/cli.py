@@ -11,6 +11,7 @@ from .audit import (
     execute_audit,
     validate_threshold,
 )
+from .err_metrics import evaluate_normalization
 from .evaluation import identity_baseline, summarize
 
 
@@ -56,7 +57,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "evaluate":
         with args.file.open(encoding="utf-8") as f:
             rows = [json.loads(line) for line in f if line.strip()]
-        print(json.dumps(summarize(rows), ensure_ascii=False, indent=2))
+        result = {**summarize(rows), "err_metrics": evaluate_normalization(rows)}
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "audit":
         try:
             validate_threshold(args.near_threshold)

@@ -18,14 +18,19 @@ def edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-def summarize(records: list[dict[str, str]]) -> dict[str, float | int]:
-    """Compute exact-match, pooled CER and input-change fraction."""
+def validate_records(records: list[dict[str, str]]) -> None:
+    """Reject an empty corpus or rows without the three required string fields."""
     if not records:
         raise ValueError("Evaluation dataset must not be empty")
     for idx, row in enumerate(records):
         for field in ("original", "normalized", "prediction"):
             if field not in row or not isinstance(row[field], str):
                 raise ValueError(f"Row {idx} is missing string field {field!r}")
+
+
+def summarize(records: list[dict[str, str]]) -> dict[str, float | int]:
+    """Compute exact-match, pooled CER and input-change fraction."""
+    validate_records(records)
     n = len(records)
     exact = sum(row["prediction"] == row["normalized"] for row in records)
     changed = sum(row["prediction"] != row["original"] for row in records)

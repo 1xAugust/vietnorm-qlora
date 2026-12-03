@@ -1,407 +1,1688 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "VietNorm Synthetic ERR Test Vectors",
-  "description": "Test vectors tong hop cho Issue #6 va Issue #7 de kiem thu Error Reduction Rate (ERR). Du lieu 100% tong hop, khong sao chep ViLexNorm.",
-  "tokenization_convention": "unicodedata.normalize('NFKC', text).strip().split()",
-  "accuracy_convention": "max(0.0, 1.0 - token_levenshtein_distance(seq, gold) / len(gold))",
+  "title": "VietNorm synthetic ERR test vectors",
+  "spec": "docs/err_spec.md",
+  "spec_version": "2",
+  "description": "Dữ liệu 100% tổng hợp, không chứa hàng ViLexNorm. Số thực làm tròn 6 chữ số.",
+  "tokenization_convention": "unicodedata.normalize('NFC', text).split()",
+  "err_convention": "(d_baseline - d_system) / d_baseline",
+  "event_convention": "one event per non-match token operation; TP maximised over optimal alignments",
   "vectors": [
     {
-      "vector_id": "V01_lai_baseline",
-      "scenario": "Baseline Leave-As-Is (LAI)",
-      "description": "He thong giu nguyen van ban goc, ERR phai bang 0.0 theo dung dinh nghia toan hoc.",
+      "vector_id": "V01_lai",
+      "description": "LAI giữ nguyên, ERR = 0",
       "source_text": "hnay đi hok vui",
       "gold_text": "hôm nay đi học vui",
       "prediction_text": "hnay đi hok vui",
-      "source_tokens": ["hnay", "đi", "hok", "vui"],
-      "gold_tokens": ["hôm", "nay", "đi", "học", "vui"],
-      "prediction_tokens": ["hnay", "đi", "hok", "vui"],
-      "token_distances": {
-        "baseline_distance": 3,
-        "system_distance": 3,
-        "gold_length": 5
-      },
-      "baseline_accuracy": 0.4,
-      "system_accuracy": 0.4,
-      "expected_err": 0.0,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [0, 1],
-          "source_tokens": ["hnay"],
-          "replacement_tokens": ["hôm", "nay"]
-        },
-        {
-          "source_span": [2, 3],
-          "source_tokens": ["hok"],
-          "replacement_tokens": ["học"]
-        }
+      "source_tokens": [
+        "hnay",
+        "đi",
+        "hok",
+        "vui"
       ],
-      "predicted_events": [],
-      "correction_events": {
+      "gold_tokens": [
+        "hôm",
+        "nay",
+        "đi",
+        "học",
+        "vui"
+      ],
+      "prediction_tokens": [
+        "hnay",
+        "đi",
+        "hok",
+        "vui"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 5,
+        "d_baseline": 3,
+        "d_system": 3,
+        "err": 0.0,
+        "err_status": "defined",
+        "ter_baseline": 0.6,
+        "ter_system": 0.6,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.4,
+        "bounded_accuracy_system": 0.4,
         "tp": 0,
         "fp": 0,
-        "fn": 2,
-        "tn": 2
-      },
-      "precision": null,
-      "precision_status": "undefined_no_predictions",
-      "recall": 0.0,
-      "recall_status": "exact",
-      "notes": "LAI baseline co ERR = 0.0. Hai su kien can sua la 'hnay' -> 'hôm nay' va 'hok' -> 'học' deu bi bo sot (FN=2). He thong khong de xuat can thiep nao nen Precision la null.",
-      "proposed_convention": "Levenshtein token accuracy: D(S,G)=3, len(G)=5 -> acc=0.4."
+        "fn": 3,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V02_positive_err",
-      "scenario": "Positive ERR - Cai thien mot phan",
-      "description": "He thong sua dung span 1-n (hnay -> hôm nay), giu nguyen cac tu dung, chua sua duoc hok -> học.",
+      "vector_id": "V02_positive",
+      "description": "Sửa đúng một phần, ERR dương",
       "source_text": "hnay đi hok vui",
       "gold_text": "hôm nay đi học vui",
       "prediction_text": "hôm nay đi hok vui",
-      "source_tokens": ["hnay", "đi", "hok", "vui"],
-      "gold_tokens": ["hôm", "nay", "đi", "học", "vui"],
-      "prediction_tokens": ["hôm", "nay", "đi", "hok", "vui"],
-      "token_distances": {
-        "baseline_distance": 3,
-        "system_distance": 1,
-        "gold_length": 5
-      },
-      "baseline_accuracy": 0.4,
-      "system_accuracy": 0.8,
-      "expected_err": 0.666667,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [0, 1],
-          "source_tokens": ["hnay"],
-          "replacement_tokens": ["hôm", "nay"]
-        },
-        {
-          "source_span": [2, 3],
-          "source_tokens": ["hok"],
-          "replacement_tokens": ["học"]
-        }
+      "source_tokens": [
+        "hnay",
+        "đi",
+        "hok",
+        "vui"
       ],
-      "predicted_events": [
-        {
-          "source_span": [0, 1],
-          "source_tokens": ["hnay"],
-          "replacement_tokens": ["hôm", "nay"]
-        }
+      "gold_tokens": [
+        "hôm",
+        "nay",
+        "đi",
+        "học",
+        "vui"
       ],
-      "correction_events": {
-        "tp": 1,
+      "prediction_tokens": [
+        "hôm",
+        "nay",
+        "đi",
+        "hok",
+        "vui"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "hôm"
+        ],
+        [
+          "ins",
+          1,
+          1,
+          "nay"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 5,
+        "d_baseline": 3,
+        "d_system": 1,
+        "err": 0.666667,
+        "err_status": "defined",
+        "ter_baseline": 0.6,
+        "ter_system": 0.2,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.4,
+        "bounded_accuracy_system": 0.8,
+        "tp": 2,
         "fp": 0,
         "fn": 1,
-        "tn": 2
-      },
-      "precision": 1.0,
-      "precision_status": "exact",
-      "recall": 0.5,
-      "recall_status": "exact",
-      "notes": "ERR = (0.8 - 0.4) / (1.0 - 0.4) = 0.4 / 0.6 = 2/3 xap xi 0.666667. Su kien 'hnay' duoc sua dung (TP=1), 'hok' chua sua (FN=1).",
-      "proposed_convention": "D(P,G)=1 -> acc_sys=0.8."
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.666667,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V03_negative_err",
-      "scenario": "Negative ERR - He thong sua bua",
-      "description": "He thong khong sua duoc loi ma con lam hong cac tu von da dung (đi -> chay, vui -> buon).",
+      "vector_id": "V03_negative",
+      "description": "Sửa từ đúng thành sai, ERR âm",
       "source_text": "hnay đi hok vui",
       "gold_text": "hôm nay đi học vui",
       "prediction_text": "hnay chạy hok buồn",
-      "source_tokens": ["hnay", "đi", "hok", "vui"],
-      "gold_tokens": ["hôm", "nay", "đi", "học", "vui"],
-      "prediction_tokens": ["hnay", "chạy", "hok", "buồn"],
-      "token_distances": {
-        "baseline_distance": 3,
-        "system_distance": 5,
-        "gold_length": 5
-      },
-      "baseline_accuracy": 0.4,
-      "system_accuracy": 0.0,
-      "expected_err": -0.666667,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [0, 1],
-          "source_tokens": ["hnay"],
-          "replacement_tokens": ["hôm", "nay"]
-        },
-        {
-          "source_span": [2, 3],
-          "source_tokens": ["hok"],
-          "replacement_tokens": ["học"]
-        }
+      "source_tokens": [
+        "hnay",
+        "đi",
+        "hok",
+        "vui"
       ],
-      "predicted_events": [
-        {
-          "source_span": [1, 2],
-          "source_tokens": ["đi"],
-          "replacement_tokens": ["chạy"]
-        },
-        {
-          "source_span": [3, 4],
-          "source_tokens": ["vui"],
-          "replacement_tokens": ["buồn"]
-        }
+      "gold_tokens": [
+        "hôm",
+        "nay",
+        "đi",
+        "học",
+        "vui"
       ],
-      "correction_events": {
+      "prediction_tokens": [
+        "hnay",
+        "chạy",
+        "hok",
+        "buồn"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 5,
+        "d_baseline": 3,
+        "d_system": 5,
+        "err": -0.666667,
+        "err_status": "defined",
+        "ter_baseline": 0.6,
+        "ter_system": 1.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.4,
+        "bounded_accuracy_system": 0.0,
         "tp": 0,
         "fp": 2,
-        "fn": 2,
-        "tn": 0
-      },
-      "precision": 0.0,
-      "precision_status": "exact",
-      "recall": 0.0,
-      "recall_status": "exact",
-      "notes": "ERR = (0.0 - 0.4) / (1.0 - 0.4) = -0.4 / 0.6 = -2/3 xap xi -0.666667. Hai su kien can sua bi bo qua (FN=2), hai tu sach bi sua sai (FP=2).",
-      "proposed_convention": "Negative ERR phan anh trung thuc su giam sut chat luong so voi baseline."
+        "fn": 3,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V04_align_1_to_n",
-      "scenario": "Can chinh 1-n (Tach tu)",
-      "description": "1 token nguon viet tat đky tach thanh 2 token chuẩn hóa đăng ký, he thong dat ERR 1.0.",
+      "vector_id": "V04_one_to_n",
+      "description": "1-n sửa đúng hoàn toàn",
       "source_text": "tôi đky môn này",
       "gold_text": "tôi đăng ký môn này",
       "prediction_text": "tôi đăng ký môn này",
-      "source_tokens": ["tôi", "đky", "môn", "này"],
-      "gold_tokens": ["tôi", "đăng", "ký", "môn", "này"],
-      "prediction_tokens": ["tôi", "đăng", "ký", "môn", "này"],
-      "token_distances": {
-        "baseline_distance": 2,
-        "system_distance": 0,
-        "gold_length": 5
-      },
-      "baseline_accuracy": 0.6,
-      "system_accuracy": 1.0,
-      "expected_err": 1.0,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [1, 2],
-          "source_tokens": ["đky"],
-          "replacement_tokens": ["đăng", "ký"]
-        }
+      "source_tokens": [
+        "tôi",
+        "đky",
+        "môn",
+        "này"
       ],
-      "predicted_events": [
-        {
-          "source_span": [1, 2],
-          "source_tokens": ["đky"],
-          "replacement_tokens": ["đăng", "ký"]
-        }
+      "gold_tokens": [
+        "tôi",
+        "đăng",
+        "ký",
+        "môn",
+        "này"
       ],
-      "correction_events": {
-        "tp": 1,
+      "prediction_tokens": [
+        "tôi",
+        "đăng",
+        "ký",
+        "môn",
+        "này"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          1,
+          2,
+          "đăng"
+        ],
+        [
+          "ins",
+          2,
+          2,
+          "ký"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 5,
+        "d_baseline": 2,
+        "d_system": 0,
+        "err": 1.0,
+        "err_status": "defined",
+        "ter_baseline": 0.4,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.6,
+        "bounded_accuracy_system": 1.0,
+        "tp": 2,
         "fp": 0,
         "fn": 0,
-        "tn": 3
-      },
-      "precision": 1.0,
-      "precision_status": "exact",
-      "recall": 1.0,
-      "recall_status": "exact",
-      "notes": "D(S,G)=2 (đky -> đăng ký mat 1 sub + 1 ins) -> base_acc = 1 - 2/5 = 0.6. D(P,G)=0 -> sys_acc=1.0. ERR = (1.0 - 0.6)/(1.0 - 0.6) = 1.0. 1 su kien 1-n duoc sua dung (TP=1).",
-      "proposed_convention": "1-n duoc danh gia qua token Levenshtein va event span 'đky' -> 'đăng ký'."
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V05_align_n_to_1",
-      "scenario": "Can chinh n-1 (Gop tu)",
-      "description": "2 token nguon bi tach roi r va at duoc he thong gop dung thanh rat, dat ERR 1.0.",
+      "vector_id": "V05_n_to_one",
+      "description": "n-1 sửa đúng hoàn toàn",
       "source_text": "tôi thấy r ất vui",
       "gold_text": "tôi thấy rất vui",
       "prediction_text": "tôi thấy rất vui",
-      "source_tokens": ["tôi", "thấy", "r", "ất", "vui"],
-      "gold_tokens": ["tôi", "thấy", "rất", "vui"],
-      "prediction_tokens": ["tôi", "thấy", "rất", "vui"],
-      "token_distances": {
-        "baseline_distance": 2,
-        "system_distance": 0,
-        "gold_length": 4
-      },
-      "baseline_accuracy": 0.5,
-      "system_accuracy": 1.0,
-      "expected_err": 1.0,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [2, 4],
-          "source_tokens": ["r", "ất"],
-          "replacement_tokens": ["rất"]
-        }
+      "source_tokens": [
+        "tôi",
+        "thấy",
+        "r",
+        "ất",
+        "vui"
       ],
-      "predicted_events": [
-        {
-          "source_span": [2, 4],
-          "source_tokens": ["r", "ất"],
-          "replacement_tokens": ["rất"]
-        }
+      "gold_tokens": [
+        "tôi",
+        "thấy",
+        "rất",
+        "vui"
       ],
-      "correction_events": {
-        "tp": 1,
+      "prediction_tokens": [
+        "tôi",
+        "thấy",
+        "rất",
+        "vui"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          2,
+          3,
+          "rất"
+        ],
+        [
+          "del",
+          3,
+          4,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 4,
+        "d_baseline": 2,
+        "d_system": 0,
+        "err": 1.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 1.0,
+        "tp": 2,
         "fp": 0,
         "fn": 0,
-        "tn": 3
-      },
-      "precision": 1.0,
-      "precision_status": "exact",
-      "recall": 1.0,
-      "recall_status": "exact",
-      "notes": "D(S,G)=2 vi token thua trong baseline tao them 1 del, len(G)=4 -> base_acc = 1 - 2/4 = 0.5. D(P,G)=0 -> sys_acc=1.0. ERR = (1.0 - 0.5)/(1.0 - 0.5) = 1.0. 1 su kien gop n-1 thanh cong (TP=1).",
-      "proposed_convention": "Token Levenshtein distance xu ly day du ca token nguon thua trong baseline."
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V06_insert_delete",
-      "scenario": "Hien tuong Chen va Bo sot (Phat insertion)",
-      "description": "He thong bo sot tu rat dong thoi chen 2 tu thuc su, bi phat vi chen token thua, ERR = -1.0.",
+      "vector_id": "V06_wrong_insertion",
+      "description": "Chèn sai nội dung",
       "source_text": "hôm nay trời đẹp",
       "gold_text": "hôm nay trời rất đẹp",
       "prediction_text": "hôm nay trời thực sự đẹp",
-      "source_tokens": ["hôm", "nay", "trời", "đẹp"],
-      "gold_tokens": ["hôm", "nay", "trời", "rất", "đẹp"],
-      "prediction_tokens": ["hôm", "nay", "trời", "thực", "sự", "đẹp"],
-      "token_distances": {
-        "baseline_distance": 1,
-        "system_distance": 2,
-        "gold_length": 5
-      },
-      "baseline_accuracy": 0.8,
-      "system_accuracy": 0.6,
-      "expected_err": -1.0,
-      "err_status": "exact",
-      "target_events": [
-        {
-          "source_span": [3, 3],
-          "source_tokens": [],
-          "replacement_tokens": ["rất"]
-        }
+      "source_tokens": [
+        "hôm",
+        "nay",
+        "trời",
+        "đẹp"
       ],
-      "predicted_events": [
-        {
-          "source_span": [3, 3],
-          "source_tokens": [],
-          "replacement_tokens": ["thực", "sự"]
-        }
+      "gold_tokens": [
+        "hôm",
+        "nay",
+        "trời",
+        "rất",
+        "đẹp"
       ],
-      "correction_events": {
+      "prediction_tokens": [
+        "hôm",
+        "nay",
+        "trời",
+        "thực",
+        "sự",
+        "đẹp"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 5,
+        "d_baseline": 1,
+        "d_system": 2,
+        "err": -1.0,
+        "err_status": "defined",
+        "ter_baseline": 0.2,
+        "ter_system": 0.4,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.8,
+        "bounded_accuracy_system": 0.6,
         "tp": 0,
-        "fp": 1,
+        "fp": 2,
         "fn": 1,
-        "tn": 4
-      },
-      "precision": 0.0,
-      "precision_status": "exact",
-      "recall": 0.0,
-      "recall_status": "exact",
-      "notes": "Baseline thieu 'rất' nen D=1, acc=0.8. Prediction thieu 'rất' va chen 'thực sự' nen D=2, acc=0.6. ERR = (0.6 - 0.8)/(1.0 - 0.8) = -0.2/0.2 = -1.0.",
-      "proposed_convention": "Cong thuc max(0, 1 - dist/|gold|) phat chinh xac cac token chen thua."
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     },
     {
-      "vector_id": "V07_unchanged_clean",
-      "scenario": "Cau khong doi - Sach hoan toan",
-      "description": "Cau goc 100% chuan, he thong giu nguyen 100%, mau so bang 0. Day la stress test cua du an, paper ViLexNorm da loc bo cau sach.",
+      "vector_id": "V07_clean_kept",
+      "description": "Câu sạch được giữ nguyên",
       "source_text": "thời tiết hôm nay rất đẹp",
       "gold_text": "thời tiết hôm nay rất đẹp",
       "prediction_text": "thời tiết hôm nay rất đẹp",
-      "source_tokens": ["thời", "tiết", "hôm", "nay", "rất", "đẹp"],
-      "gold_tokens": ["thời", "tiết", "hôm", "nay", "rất", "đẹp"],
-      "prediction_tokens": ["thời", "tiết", "hôm", "nay", "rất", "đẹp"],
-      "token_distances": {
-        "baseline_distance": 0,
-        "system_distance": 0,
-        "gold_length": 6
-      },
-      "baseline_accuracy": 1.0,
-      "system_accuracy": 1.0,
-      "expected_err": 0.0,
-      "err_status": "zero_denominator_clean",
-      "target_events": [],
-      "predicted_events": [],
-      "correction_events": {
+      "source_tokens": [
+        "thời",
+        "tiết",
+        "hôm",
+        "nay",
+        "rất",
+        "đẹp"
+      ],
+      "gold_tokens": [
+        "thời",
+        "tiết",
+        "hôm",
+        "nay",
+        "rất",
+        "đẹp"
+      ],
+      "prediction_tokens": [
+        "thời",
+        "tiết",
+        "hôm",
+        "nay",
+        "rất",
+        "đẹp"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 6,
+        "d_baseline": 0,
+        "d_system": 0,
+        "err": null,
+        "err_status": "zero_denominator_clean",
+        "ter_baseline": 0.0,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 1.0,
         "tp": 0,
         "fp": 0,
         "fn": 0,
-        "tn": 6
-      },
-      "precision": null,
-      "precision_status": "undefined_no_predictions",
-      "recall": null,
-      "recall_status": "undefined_no_targets",
-      "notes": "Mau so 1 - 1.0 = 0. He thong giu nguyen cau sach nen quy uoc ERR = 0.0 o sentence-level. Khong co su kien can sua nen Precision va Recall deu la null.",
-      "proposed_convention": "Cau sach 100% duoc giu sach gan ERR = 0.0 o sentence-level; Precision va Recall tra ve null kem status ro rang."
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
     },
     {
-      "vector_id": "V08_zero_denom_clean",
-      "scenario": "Denominator Zero - Giu nguyen sach",
-      "description": "Kiem chung doc lap truong hop chia cho 0 khi baseline = 1.0 va system = 1.0. Stress test du an.",
+      "vector_id": "V08_clean_kept_short",
+      "description": "Câu sạch ngắn được giữ nguyên",
       "source_text": "học sinh chăm chỉ",
       "gold_text": "học sinh chăm chỉ",
       "prediction_text": "học sinh chăm chỉ",
-      "source_tokens": ["học", "sinh", "chăm", "chỉ"],
-      "gold_tokens": ["học", "sinh", "chăm", "chỉ"],
-      "prediction_tokens": ["học", "sinh", "chăm", "chỉ"],
-      "token_distances": {
-        "baseline_distance": 0,
-        "system_distance": 0,
-        "gold_length": 4
-      },
-      "baseline_accuracy": 1.0,
-      "system_accuracy": 1.0,
-      "expected_err": 0.0,
-      "err_status": "zero_denominator_clean",
-      "target_events": [],
-      "predicted_events": [],
-      "correction_events": {
+      "source_tokens": [
+        "học",
+        "sinh",
+        "chăm",
+        "chỉ"
+      ],
+      "gold_tokens": [
+        "học",
+        "sinh",
+        "chăm",
+        "chỉ"
+      ],
+      "prediction_tokens": [
+        "học",
+        "sinh",
+        "chăm",
+        "chỉ"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 4,
+        "d_baseline": 0,
+        "d_system": 0,
+        "err": null,
+        "err_status": "zero_denominator_clean",
+        "ter_baseline": 0.0,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 1.0,
         "tp": 0,
         "fp": 0,
         "fn": 0,
-        "tn": 4
-      },
-      "precision": null,
-      "precision_status": "undefined_no_predictions",
-      "recall": null,
-      "recall_status": "undefined_no_targets",
-      "notes": "Mau so 1.0 - 1.0 = 0.0. ERR quy uoc la 0.0. TP+FP=0 nen Precision la null; TP+FN=0 nen Recall la null.",
-      "proposed_convention": "Trang thai zero_denominator_clean, P/R la null kem status."
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
     },
     {
-      "vector_id": "V09_zero_denom_degraded",
-      "scenario": "Denominator Zero - Lam hong cau sach",
-      "description": "Kiem chung truong hop khi baseline = 1.0 nhung model sua bua lam hong cau sach. Hai substitutions lien nhau tren span [2, 4] hop thanh 1 FP event.",
+      "vector_id": "V09_clean_degraded",
+      "description": "Câu sạch bị sửa hỏng hai token liền kề",
       "source_text": "học sinh chăm chỉ",
       "gold_text": "học sinh chăm chỉ",
       "prediction_text": "học sinh lười biếng",
-      "source_tokens": ["học", "sinh", "chăm", "chỉ"],
-      "gold_tokens": ["học", "sinh", "chăm", "chỉ"],
-      "prediction_tokens": ["học", "sinh", "lười", "biếng"],
-      "token_distances": {
-        "baseline_distance": 0,
-        "system_distance": 2,
-        "gold_length": 4
-      },
-      "baseline_accuracy": 1.0,
-      "system_accuracy": 0.5,
-      "expected_err": null,
-      "err_status": "zero_denominator_degraded",
-      "target_events": [],
-      "predicted_events": [
-        {
-          "source_span": [2, 4],
-          "source_tokens": ["chăm", "chỉ"],
-          "replacement_tokens": ["lười", "biếng"]
-        }
+      "source_tokens": [
+        "học",
+        "sinh",
+        "chăm",
+        "chỉ"
       ],
-      "correction_events": {
+      "gold_tokens": [
+        "học",
+        "sinh",
+        "chăm",
+        "chỉ"
+      ],
+      "prediction_tokens": [
+        "học",
+        "sinh",
+        "lười",
+        "biếng"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 4,
+        "d_baseline": 0,
+        "d_system": 2,
+        "err": null,
+        "err_status": "zero_denominator_degraded",
+        "ter_baseline": 0.0,
+        "ter_system": 0.5,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 0.5,
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 0,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 0.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "vector_id": "V10_adjacent_partial",
+      "description": "Ba lỗi liền kề, sửa đúng hai, bỏ sót một",
+      "source_text": "mik ko bt",
+      "gold_text": "mình không biết",
+      "prediction_text": "mình không bt",
+      "source_tokens": [
+        "mik",
+        "ko",
+        "bt"
+      ],
+      "gold_tokens": [
+        "mình",
+        "không",
+        "biết"
+      ],
+      "prediction_tokens": [
+        "mình",
+        "không",
+        "bt"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "mình"
+        ],
+        [
+          "sub",
+          1,
+          2,
+          "không"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 3,
+        "d_system": 1,
+        "err": 0.666667,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.333333,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.666667,
+        "tp": 2,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.666667,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V11_adjacent_one_wrong",
+      "description": "Ba lỗi liền kề, token giữa sửa sai",
+      "source_text": "mik ko bt",
+      "gold_text": "mình không biết",
+      "prediction_text": "mình hông biết",
+      "source_tokens": [
+        "mik",
+        "ko",
+        "bt"
+      ],
+      "gold_tokens": [
+        "mình",
+        "không",
+        "biết"
+      ],
+      "prediction_tokens": [
+        "mình",
+        "hông",
+        "biết"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "mình"
+        ],
+        [
+          "sub",
+          2,
+          3,
+          "biết"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 3,
+        "d_system": 1,
+        "err": 0.666667,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.333333,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.666667,
+        "tp": 2,
+        "fp": 1,
+        "fn": 1,
+        "correction_event_precision": 0.666667,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.666667,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V12_one_to_n_partial",
+      "description": "1-n chỉ sinh được một trong hai token",
+      "source_text": "hnay đi",
+      "gold_text": "hôm nay đi",
+      "prediction_text": "hôm đi",
+      "source_tokens": [
+        "hnay",
+        "đi"
+      ],
+      "gold_tokens": [
+        "hôm",
+        "nay",
+        "đi"
+      ],
+      "prediction_tokens": [
+        "hôm",
+        "đi"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "hôm"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 2,
+        "d_system": 1,
+        "err": 0.5,
+        "err_status": "defined",
+        "ter_baseline": 0.666667,
+        "ter_system": 0.333333,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.333333,
+        "bounded_accuracy_system": 0.666667,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.5,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V13_mixed_ambiguous",
+      "description": "Sub liền kề 1-n, chỉ sửa token đầu",
+      "source_text": "ko hnay",
+      "gold_text": "không hôm nay",
+      "prediction_text": "không hnay",
+      "source_tokens": [
+        "ko",
+        "hnay"
+      ],
+      "gold_tokens": [
+        "không",
+        "hôm",
+        "nay"
+      ],
+      "prediction_tokens": [
+        "không",
+        "hnay"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "không"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 3,
+        "d_system": 2,
+        "err": 0.333333,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.666667,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.333333,
+        "tp": 1,
+        "fp": 0,
+        "fn": 2,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.333333,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V14_overgeneration_6",
+      "description": "Sinh thừa 5 token",
+      "source_text": "a x",
+      "gold_text": "a b",
+      "prediction_text": "a c d e f g h",
+      "source_tokens": [
+        "a",
+        "x"
+      ],
+      "gold_tokens": [
+        "a",
+        "b"
+      ],
+      "prediction_tokens": [
+        "a",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 1,
+        "d_system": 6,
+        "err": -5.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 3.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.0,
+        "tp": 0,
+        "fp": 6,
+        "fn": 1,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V15_overgeneration_12",
+      "description": "Sinh thừa 11 token, phải tệ hơn V14",
+      "source_text": "a x",
+      "gold_text": "a b",
+      "prediction_text": "a c d e f g h i j k l m n",
+      "source_tokens": [
+        "a",
+        "x"
+      ],
+      "gold_tokens": [
+        "a",
+        "b"
+      ],
+      "prediction_tokens": [
+        "a",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l",
+        "m",
+        "n"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 1,
+        "d_system": 12,
+        "err": -11.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 6.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.0,
+        "tp": 0,
+        "fp": 12,
+        "fn": 1,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V16_repeated_full",
+      "description": "Xóa một token lặp",
+      "source_text": "đi đi học",
+      "gold_text": "đi học",
+      "prediction_text": "đi học",
+      "source_tokens": [
+        "đi",
+        "đi",
+        "học"
+      ],
+      "gold_tokens": [
+        "đi",
+        "học"
+      ],
+      "prediction_tokens": [
+        "đi",
+        "học"
+      ],
+      "matched_events": [
+        [
+          "del",
+          1,
+          2,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 1,
+        "d_system": 0,
+        "err": 1.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 1.0,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V17_repeated_partial",
+      "description": "Xóa được một trong hai token lặp",
+      "source_text": "rất rất rất vui",
+      "gold_text": "rất vui",
+      "prediction_text": "rất rất vui",
+      "source_tokens": [
+        "rất",
+        "rất",
+        "rất",
+        "vui"
+      ],
+      "gold_tokens": [
+        "rất",
+        "vui"
+      ],
+      "prediction_tokens": [
+        "rất",
+        "rất",
+        "vui"
+      ],
+      "matched_events": [
+        [
+          "del",
+          2,
+          3,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 2,
+        "d_system": 1,
+        "err": 0.5,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.5,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.5,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.5,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V18_nfd_equals_nfc",
+      "description": "Nguồn NFD, gold NFC: câu sạch",
+      "source_text": "tie\u0302\u0301ng vie\u0323\u0302t",
+      "gold_text": "tiếng việt",
+      "prediction_text": "tie\u0302\u0301ng vie\u0323\u0302t",
+      "source_tokens": [
+        "tiếng",
+        "việt"
+      ],
+      "gold_tokens": [
+        "tiếng",
+        "việt"
+      ],
+      "prediction_tokens": [
+        "tiếng",
+        "việt"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 0,
+        "d_system": 0,
+        "err": null,
+        "err_status": "zero_denominator_clean",
+        "ter_baseline": 0.0,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 1.0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "vector_id": "V19_compatibility",
+      "description": "NFC không gộp ký tự tương thích",
+      "source_text": "x² ① ½",
+      "gold_text": "x² ① ½",
+      "prediction_text": "x2 ① ½",
+      "source_tokens": [
+        "x²",
+        "①",
+        "½"
+      ],
+      "gold_tokens": [
+        "x²",
+        "①",
+        "½"
+      ],
+      "prediction_tokens": [
+        "x2",
+        "①",
+        "½"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 0,
+        "d_system": 1,
+        "err": null,
+        "err_status": "zero_denominator_degraded",
+        "ter_baseline": 0.0,
+        "ter_system": 0.333333,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 0.666667,
         "tp": 0,
         "fp": 1,
         "fn": 0,
-        "tn": 2
-      },
-      "precision": 0.0,
-      "precision_status": "exact",
-      "recall": null,
-      "recall_status": "undefined_no_targets",
-      "notes": "Tử số là 0.5 - 1.0 = -0.5, mẫu số là 0.0 -> Sentence-level là null / undefined. Hai substitutions liền nhau tạo thành 1 contiguous FP event trên span [2, 4], nên TP=0, FP=1 -> Precision = 0.0. Do không có target nào cần sửa nên Recall là null.",
-      "proposed_convention": "ERR sentence-level la null voi status zero_denominator_degraded. 2 substitutions lien nhau la 1 FP event. Precision = 0.0, Recall = null."
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 0,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 0.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "vector_id": "V20_tone_placement",
+      "description": "Không tự quy đổi hòa/hoà",
+      "source_text": "hòa bình",
+      "gold_text": "hòa bình",
+      "prediction_text": "hoà bình",
+      "source_tokens": [
+        "hòa",
+        "bình"
+      ],
+      "gold_tokens": [
+        "hòa",
+        "bình"
+      ],
+      "prediction_tokens": [
+        "hoà",
+        "bình"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 0,
+        "d_system": 1,
+        "err": null,
+        "err_status": "zero_denominator_degraded",
+        "ter_baseline": 0.0,
+        "ter_system": 0.5,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 0.5,
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 0,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 0.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "vector_id": "V21_case_sensitive",
+      "description": "Phân biệt hoa/thường",
+      "source_text": "hà nội",
+      "gold_text": "Hà Nội",
+      "prediction_text": "Hà nội",
+      "source_tokens": [
+        "hà",
+        "nội"
+      ],
+      "gold_tokens": [
+        "Hà",
+        "Nội"
+      ],
+      "prediction_tokens": [
+        "Hà",
+        "nội"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          0,
+          1,
+          "Hà"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 2,
+        "d_system": 1,
+        "err": 0.5,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.5,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.5,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.5,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V22_punctuation",
+      "description": "Dấu câu là một phần của token",
+      "source_text": "vui quá!",
+      "gold_text": "vui quá !",
+      "prediction_text": "vui quá",
+      "source_tokens": [
+        "vui",
+        "quá!"
+      ],
+      "gold_tokens": [
+        "vui",
+        "quá",
+        "!"
+      ],
+      "prediction_tokens": [
+        "vui",
+        "quá"
+      ],
+      "matched_events": [
+        [
+          "sub",
+          1,
+          2,
+          "quá"
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 3,
+        "d_baseline": 2,
+        "d_system": 1,
+        "err": 0.5,
+        "err_status": "defined",
+        "ter_baseline": 0.666667,
+        "ter_system": 0.333333,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.333333,
+        "bounded_accuracy_system": 0.666667,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.5,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V23_gold_empty_kept",
+      "description": "Gold rỗng, hệ thống xóa đúng",
+      "source_text": "kk",
+      "gold_text": "",
+      "prediction_text": "",
+      "source_tokens": [
+        "kk"
+      ],
+      "gold_tokens": [],
+      "prediction_tokens": [],
+      "matched_events": [
+        [
+          "del",
+          0,
+          1,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 0,
+        "d_baseline": 1,
+        "d_system": 0,
+        "err": 1.0,
+        "err_status": "defined",
+        "ter_baseline": null,
+        "ter_system": null,
+        "ter_status": "undefined_no_gold_tokens",
+        "bounded_accuracy_baseline": null,
+        "bounded_accuracy_system": null,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V24_gold_empty_missed",
+      "description": "Gold rỗng, hệ thống giữ nguyên",
+      "source_text": "kk",
+      "gold_text": "",
+      "prediction_text": "kk",
+      "source_tokens": [
+        "kk"
+      ],
+      "gold_tokens": [],
+      "prediction_tokens": [
+        "kk"
+      ],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 0,
+        "d_baseline": 1,
+        "d_system": 1,
+        "err": 0.0,
+        "err_status": "defined",
+        "ter_baseline": null,
+        "ter_system": null,
+        "ter_status": "undefined_no_gold_tokens",
+        "bounded_accuracy_baseline": null,
+        "bounded_accuracy_system": null,
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V25_all_empty",
+      "description": "Nguồn, gold, dự đoán đều rỗng",
+      "source_text": "",
+      "gold_text": "",
+      "prediction_text": "",
+      "source_tokens": [],
+      "gold_tokens": [],
+      "prediction_tokens": [],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 0,
+        "d_baseline": 0,
+        "d_system": 0,
+        "err": null,
+        "err_status": "zero_denominator_clean",
+        "ter_baseline": null,
+        "ter_system": null,
+        "ter_status": "undefined_no_gold_tokens",
+        "bounded_accuracy_baseline": null,
+        "bounded_accuracy_system": null,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "vector_id": "V26_prediction_empty",
+      "description": "Dự đoán rỗng",
+      "source_text": "ko đi",
+      "gold_text": "không đi",
+      "prediction_text": "",
+      "source_tokens": [
+        "ko",
+        "đi"
+      ],
+      "gold_tokens": [
+        "không",
+        "đi"
+      ],
+      "prediction_tokens": [],
+      "matched_events": [],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 1,
+        "d_system": 2,
+        "err": -1.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 1.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.0,
+        "tp": 0,
+        "fp": 2,
+        "fn": 1,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V27_delete_and_insert",
+      "description": "Xóa đúng một token, chèn thừa một token",
+      "source_text": "tôi à đi",
+      "gold_text": "tôi đi",
+      "prediction_text": "tôi đi học",
+      "source_tokens": [
+        "tôi",
+        "à",
+        "đi"
+      ],
+      "gold_tokens": [
+        "tôi",
+        "đi"
+      ],
+      "prediction_tokens": [
+        "tôi",
+        "đi",
+        "học"
+      ],
+      "matched_events": [
+        [
+          "del",
+          1,
+          2,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 2,
+        "d_baseline": 1,
+        "d_system": 1,
+        "err": 0.0,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 0.5,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.5,
+        "tp": 1,
+        "fp": 1,
+        "fn": 0,
+        "correction_event_precision": 0.5,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "vector_id": "V28_n_to_one_partial",
+      "description": "n-1 xóa được một token nhưng chưa gộp đúng",
+      "source_text": "tôi thấy r ất vui",
+      "gold_text": "tôi thấy rất vui",
+      "prediction_text": "tôi thấy ất vui",
+      "source_tokens": [
+        "tôi",
+        "thấy",
+        "r",
+        "ất",
+        "vui"
+      ],
+      "gold_tokens": [
+        "tôi",
+        "thấy",
+        "rất",
+        "vui"
+      ],
+      "prediction_tokens": [
+        "tôi",
+        "thấy",
+        "ất",
+        "vui"
+      ],
+      "matched_events": [
+        [
+          "del",
+          2,
+          3,
+          null
+        ]
+      ],
+      "expected": {
+        "sentences": 1,
+        "gold_tokens": 4,
+        "d_baseline": 2,
+        "d_system": 1,
+        "err": 0.5,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 0.25,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.75,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.5,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 0,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    }
+  ],
+  "corpora": [
+    {
+      "corpus_id": "C01_mixed_lengths",
+      "description": "Câu dài ngắn và số lỗi khác nhau; micro khác macro",
+      "members": [
+        "V02_positive",
+        "V04_one_to_n",
+        "V06_wrong_insertion",
+        "V10_adjacent_partial"
+      ],
+      "expected": {
+        "sentences": 4,
+        "gold_tokens": 18,
+        "d_baseline": 9,
+        "d_system": 4,
+        "err": 0.555556,
+        "err_status": "defined",
+        "ter_baseline": 0.5,
+        "ter_system": 0.222222,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.5,
+        "bounded_accuracy_system": 0.777778,
+        "tp": 6,
+        "fp": 2,
+        "fn": 3,
+        "correction_event_precision": 0.75,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.666667,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "corpus_id": "C02_clean_degraded_counts",
+      "description": "Câu sạch bị sửa hỏng làm giảm ERR corpus",
+      "members": [
+        "V04_one_to_n",
+        "V09_clean_degraded"
+      ],
+      "expected": {
+        "sentences": 2,
+        "gold_tokens": 9,
+        "d_baseline": 2,
+        "d_system": 2,
+        "err": 0.0,
+        "err_status": "defined",
+        "ter_baseline": 0.222222,
+        "ter_system": 0.222222,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.777778,
+        "bounded_accuracy_system": 0.777778,
+        "tp": 2,
+        "fp": 2,
+        "fn": 0,
+        "correction_event_precision": 0.5,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 1.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 0.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "corpus_id": "C03_all_clean_kept",
+      "description": "Toàn câu sạch, giữ nguyên",
+      "members": [
+        "V07_clean_kept",
+        "V08_clean_kept_short"
+      ],
+      "expected": {
+        "sentences": 2,
+        "gold_tokens": 10,
+        "d_baseline": 0,
+        "d_system": 0,
+        "err": null,
+        "err_status": "zero_denominator_clean",
+        "ter_baseline": 0.0,
+        "ter_system": 0.0,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 1.0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 2,
+        "clean_sentences": 2,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "corpus_id": "C04_all_clean_one_degraded",
+      "description": "Toàn câu sạch, một câu bị hỏng",
+      "members": [
+        "V07_clean_kept",
+        "V09_clean_degraded"
+      ],
+      "expected": {
+        "sentences": 2,
+        "gold_tokens": 10,
+        "d_baseline": 0,
+        "d_system": 2,
+        "err": null,
+        "err_status": "zero_denominator_degraded",
+        "ter_baseline": 0.0,
+        "ter_system": 0.2,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 1.0,
+        "bounded_accuracy_system": 0.8,
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "correction_event_precision": 0.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": null,
+        "correction_event_recall_status": "undefined_no_targets",
+        "token_exact_matches": 1,
+        "clean_sentences": 2,
+        "clean_preservation_rate": 0.5,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "corpus_id": "C05_overgeneration_not_clipped",
+      "description": "Sinh thừa không bị cắt ở mức corpus",
+      "members": [
+        "V04_one_to_n",
+        "V15_overgeneration_12"
+      ],
+      "expected": {
+        "sentences": 2,
+        "gold_tokens": 7,
+        "d_baseline": 3,
+        "d_system": 12,
+        "err": -3.0,
+        "err_status": "defined",
+        "ter_baseline": 0.428571,
+        "ter_system": 1.714286,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.571429,
+        "bounded_accuracy_system": 0.0,
+        "tp": 2,
+        "fp": 12,
+        "fn": 1,
+        "correction_event_precision": 0.142857,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.666667,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
+    },
+    {
+      "corpus_id": "C06_lai",
+      "description": "LAI ở mức corpus",
+      "members": [
+        "V01_lai",
+        "V07_clean_kept",
+        "V24_gold_empty_missed"
+      ],
+      "expected": {
+        "sentences": 3,
+        "gold_tokens": 11,
+        "d_baseline": 4,
+        "d_system": 4,
+        "err": 0.0,
+        "err_status": "defined",
+        "ter_baseline": 0.363636,
+        "ter_system": 0.363636,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.636364,
+        "bounded_accuracy_system": 0.636364,
+        "tp": 0,
+        "fp": 0,
+        "fn": 4,
+        "correction_event_precision": null,
+        "correction_event_precision_status": "undefined_no_predictions",
+        "correction_event_recall": 0.0,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 1,
+        "clean_preservation_rate": 1.0,
+        "clean_preservation_status": "defined"
+      }
+    },
+    {
+      "corpus_id": "C07_empty_gold_mixed",
+      "description": "Gold rỗng vẫn đóng góp edit distance",
+      "members": [
+        "V23_gold_empty_kept",
+        "V24_gold_empty_missed",
+        "V02_positive"
+      ],
+      "expected": {
+        "sentences": 3,
+        "gold_tokens": 5,
+        "d_baseline": 5,
+        "d_system": 2,
+        "err": 0.6,
+        "err_status": "defined",
+        "ter_baseline": 1.0,
+        "ter_system": 0.4,
+        "ter_status": "defined",
+        "bounded_accuracy_baseline": 0.0,
+        "bounded_accuracy_system": 0.6,
+        "tp": 3,
+        "fp": 0,
+        "fn": 2,
+        "correction_event_precision": 1.0,
+        "correction_event_precision_status": "defined",
+        "correction_event_recall": 0.6,
+        "correction_event_recall_status": "defined",
+        "token_exact_matches": 1,
+        "clean_sentences": 0,
+        "clean_preservation_rate": null,
+        "clean_preservation_status": "undefined_no_clean_sentences"
+      }
     }
   ]
 }

@@ -1,250 +1,193 @@
-"""Tests verifying the integrity, arithmetic correctness, and dynamic event extraction of ERR test vectors."""
+"""Check the ERR specification, its JSON fixtures and its result tables against each other."""
 from __future__ import annotations
 
+import itertools
 import json
-from pathlib import Path
+import random
 import unicodedata
+from fractions import Fraction
+from pathlib import Path
 
-FIXTURES_PATH = Path(__file__).parent / "fixtures" / "err_test_vectors.json"
+import pytest
 
+from tests.err_reference import (
+    Event,
+    Tokens,
+    evaluate,
+    match_correction_events,
+    token_distance,
+    tokenize_metric,
+)
 
-def tokenize_canonical(text: str) -> list[str]:
-    """Proposed canonical tokenization: NFKC Unicode normalization, whitespace strip and split."""
-    return unicodedata.normalize("NFKC", text).strip().split()
-
-
-def token_levenshtein_distance(a: list[str], b: list[str]) -> int:
-    """Standard dynamic programming Levenshtein distance on token lists with unit costs."""
-    dp = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
-    for i in range(len(a) + 1):
-        dp[i][0] = i
-    for j in range(len(b) + 1):
-        dp[0][j] = j
-    for i in range(1, len(a) + 1):
-        for j in range(1, len(b) + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else 1
-            dp[i][j] = min(
-                dp[i - 1][j - 1] + cost,  # match / substitution
-                dp[i - 1][j] + 1,         # deletion from a
-                dp[i][j - 1] + 1,         # insertion into a
-            )
-    return dp[len(a)][len(b)]
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = json.loads((ROOT / "tests/fixtures/err_test_vectors.json").read_text(encoding="utf-8"))
+SPEC = (ROOT / "docs/err_spec.md").read_text(encoding="utf-8")
+VECTORS = {vector["vector_id"]: vector for vector in FIXTURES["vectors"]}
+CORPORA = {corpus["corpus_id"]: corpus for corpus in FIXTURES["corpora"]}
 
 
-def token_accuracy(seq: list[str], gold: list[str]) -> float:
-    """Proposed deterministic token accuracy formula with insertion penalty."""
-    if not gold:
-        return 1.0 if not seq else 0.0
-    dist = token_levenshtein_distance(seq, gold)
-    return max(0.0, 1.0 - dist / len(gold))
+def _texts(vector: dict) -> tuple[str, str, str]:
+    return vector["source_text"], vector["gold_text"], vector["prediction_text"]
 
 
-def align_wagner_fischer(a: list[str], b: list[str]) -> list[tuple[str, int, int, int, int]]:
-    """Wagner-Fischer alignment with fixed tie-break priority: match, substitution, deletion, insertion."""
-    m, n = len(a), len(b)
-    dp = [[0] * (n + 1) for _ in range(m + 1)]
-    for i in range(m + 1):
-        dp[i][0] = i
-    for j in range(n + 1):
-        dp[0][j] = j
-    for i in range(1, m + 1):
-        for j in range(1, n + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else 1
-            dp[i][j] = min(
-                dp[i - 1][j - 1] + cost,
-                dp[i - 1][j] + 1,
-                dp[i][j - 1] + 1,
-            )
-
-    i, j = m, n
-    ops: list[tuple[str, int, int, int, int]] = []
-    while i > 0 or j > 0:
-        if i > 0 and j > 0 and a[i - 1] == b[j - 1] and dp[i][j] == dp[i - 1][j - 1]:
-            ops.append(("match", i - 1, i, j - 1, j))
-            i -= 1
-            j -= 1
-        elif i > 0 and j > 0 and dp[i][j] == dp[i - 1][j - 1] + 1:
-            ops.append(("sub", i - 1, i, j - 1, j))
-            i -= 1
-            j -= 1
-        elif i > 0 and dp[i][j] == dp[i - 1][j] + 1:
-            ops.append(("del", i - 1, i, j, j))
-            i -= 1
-        elif j > 0 and dp[i][j] == dp[i][j - 1] + 1:
-            ops.append(("ins", i, i, j - 1, j))
-            j -= 1
+def _assert_expected(actual: dict, expected: dict) -> None:
+    assert actual.keys() == expected.keys()
+    for key, value in expected.items():
+        if isinstance(value, float):
+            assert actual[key] == pytest.approx(value, abs=5e-7), key
         else:
-            raise RuntimeError("Traceback error in Wagner-Fischer")
-    ops.reverse()
-    return ops
+            assert actual[key] == value and type(actual[key]) is type(value), key
 
 
-def extract_edit_events(a: list[str], b: list[str]) -> list[dict[str, list[int] | list[str]]]:
-    """Group maximal contiguous non-match operations into canonical edit events."""
-    ops = align_wagner_fischer(a, b)
-    events: list[dict[str, list[int] | list[str]]] = []
-    curr_a_start = None
-    curr_a_end = None
-    curr_b_start = None
-    curr_b_end = None
+def _all_optimal_scripts(a: Tokens, b: Tokens) -> list[list[Event]]:
+    """Independent oracle: enumerate every alignment, then keep the cheapest ones."""
 
-    for op, a_s, a_e, b_s, b_e in ops:
-        if op == "match":
-            if curr_a_start is not None and curr_a_end is not None and curr_b_start is not None and curr_b_end is not None:
-                events.append({
-                    "source_span": [curr_a_start, curr_a_end],
-                    "source_tokens": a[curr_a_start:curr_a_end],
-                    "replacement_tokens": b[curr_b_start:curr_b_end],
-                })
-                curr_a_start = None
-        else:
-            if curr_a_start is None:
-                curr_a_start = a_s
-                curr_b_start = b_s
-            curr_a_end = a_e
-            curr_b_end = b_e
+    def walk(i: int, j: int) -> list[list[Event]]:
+        if i == len(a) and j == len(b):
+            return [[]]
+        found: list[list[Event]] = []
+        if i < len(a) and j < len(b):
+            step: list[Event] = [] if a[i] == b[j] else [("sub", i, i + 1, b[j])]
+            found += [step + rest for rest in walk(i + 1, j + 1)]
+        if i < len(a):
+            found += [[("del", i, i + 1, None), *rest] for rest in walk(i + 1, j)]
+        if j < len(b):
+            found += [[("ins", i, i, b[j]), *rest] for rest in walk(i, j + 1)]
+        return found
 
-    if curr_a_start is not None and curr_a_end is not None and curr_b_start is not None and curr_b_end is not None:
-        events.append({
-            "source_span": [curr_a_start, curr_a_end],
-            "source_tokens": a[curr_a_start:curr_a_end],
-            "replacement_tokens": b[curr_b_start:curr_b_end],
-        })
-    return events
+    scripts = walk(0, 0)
+    cheapest = min(map(len, scripts))
+    return [script for script in scripts if len(script) == cheapest]
 
 
-def test_fixtures_json_structure() -> None:
-    assert FIXTURES_PATH.is_file(), f"Missing fixture file: {FIXTURES_PATH}"
-    with FIXTURES_PATH.open(encoding="utf-8") as f:
-        data = json.load(f)
-
-    assert "vectors" in data
-    vectors = data["vectors"]
-    assert len(vectors) == 9
-
-    vector_ids = [v["vector_id"] for v in vectors]
-    assert len(vector_ids) == len(set(vector_ids)), "Vector IDs must be unique"
+def _lcs(x: list[Event], y: list[Event]) -> int:
+    row = [0] * (len(y) + 1)
+    for item in x:
+        previous = row[:]
+        for j, other in enumerate(y):
+            row[j + 1] = previous[j] + 1 if item == other else max(previous[j + 1], row[j])
+    return row[-1]
 
 
-def test_canonical_tokenization() -> None:
-    """Verify that canonical tokenization generates exactly the declared tokens."""
-    with FIXTURES_PATH.open(encoding="utf-8") as f:
-        data = json.load(f)
-
-    for vec in data["vectors"]:
-        vid = vec["vector_id"]
-        assert tokenize_canonical(vec["source_text"]) == vec["source_tokens"], f"Source mismatch in {vid}"
-        assert tokenize_canonical(vec["gold_text"]) == vec["gold_tokens"], f"Gold mismatch in {vid}"
-        assert tokenize_canonical(vec["prediction_text"]) == vec["prediction_tokens"], f"Pred mismatch in {vid}"
+def _oracle_tp(source: Tokens, gold: Tokens, pred: Tokens) -> int:
+    pairs = itertools.product(
+        _all_optimal_scripts(source, gold), _all_optimal_scripts(source, pred)
+    )
+    return max(_lcs(x, y) for x, y in pairs)
 
 
-def test_dynamic_event_extraction_and_matching() -> None:
-    """Verify that Wagner-Fischer event extraction matches declared target_events, predicted_events, and TP/FP/FN."""
-    with FIXTURES_PATH.open(encoding="utf-8") as f:
-        data = json.load(f)
-
-    for vec in data["vectors"]:
-        vid = vec["vector_id"]
-        s = vec["source_tokens"]
-        g = vec["gold_tokens"]
-        p = vec["prediction_tokens"]
-
-        calc_t_events = extract_edit_events(s, g)
-        calc_p_events = extract_edit_events(s, p)
-
-        assert calc_t_events == vec["target_events"], f"Target events mismatch in {vid}"
-        assert calc_p_events == vec["predicted_events"], f"Predicted events mismatch in {vid}"
-
-        # Dynamic TP, FP, FN calculation
-        matched_target_indices: set[int] = set()
-        tp = 0
-        fp = 0
-        for pe in calc_p_events:
-            matched = False
-            for idx, te in enumerate(calc_t_events):
-                if idx not in matched_target_indices:
-                    if pe["source_span"] == te["source_span"] and pe["replacement_tokens"] == te["replacement_tokens"]:
-                        matched = True
-                        matched_target_indices.add(idx)
-                        break
-            if matched:
-                tp += 1
-            else:
-                fp += 1
-        fn = len(calc_t_events) - tp
-
-        events = vec["correction_events"]
-        assert tp == events["tp"], f"TP mismatch in {vid}: {tp} != {events['tp']}"
-        assert fp == events["fp"], f"FP mismatch in {vid}: {fp} != {events['fp']}"
-        assert fn == events["fn"], f"FN mismatch in {vid}: {fn} != {events['fn']}"
+@pytest.mark.parametrize("vector", VECTORS.values(), ids=VECTORS)
+def test_vector_expected_values(vector: dict) -> None:
+    source, gold, pred = map(tokenize_metric, _texts(vector))
+    assert source == vector["source_tokens"]
+    assert gold == vector["gold_tokens"]
+    assert pred == vector["prediction_tokens"]
+    _assert_expected(evaluate([_texts(vector)]), vector["expected"])
+    witness = [list(event) for event in match_correction_events(source, gold, pred)]
+    assert witness == vector["matched_events"]
+    assert len(witness) == vector["expected"]["tp"]
 
 
-def test_dynamic_token_levenshtein_and_accuracy() -> None:
-    """Directly execute token Levenshtein and token accuracy on token lists, verifying JSON declarations."""
-    with FIXTURES_PATH.open(encoding="utf-8") as f:
-        data = json.load(f)
-
-    for vec in data["vectors"]:
-        v_id = vec["vector_id"]
-        src = vec["source_tokens"]
-        gold = vec["gold_tokens"]
-        pred = vec["prediction_tokens"]
-
-        calc_base_dist = token_levenshtein_distance(src, gold)
-        calc_sys_dist = token_levenshtein_distance(pred, gold)
-        calc_base_acc = token_accuracy(src, gold)
-        calc_sys_acc = token_accuracy(pred, gold)
-
-        assert calc_base_dist == vec["token_distances"]["baseline_distance"], f"Base dist mismatch in {v_id}"
-        assert calc_sys_dist == vec["token_distances"]["system_distance"], f"Sys dist mismatch in {v_id}"
-        assert len(gold) == vec["token_distances"]["gold_length"], f"Gold length mismatch in {v_id}"
-        assert round(calc_base_acc, 6) == round(vec["baseline_accuracy"], 6), f"Base acc mismatch in {v_id}"
-        assert round(calc_sys_acc, 6) == round(vec["system_accuracy"], 6), f"Sys acc mismatch in {v_id}"
-
-        # ERR calculation
-        if calc_base_acc < 1.0:
-            assert vec["err_status"] == "exact"
-            denom = 1.0 - calc_base_acc
-            calc_err = round((calc_sys_acc - calc_base_acc) / denom, 6)
-            assert calc_err == vec["expected_err"], f"ERR mismatch in {v_id}: {calc_err} != {vec['expected_err']}"
-        else:
-            assert vec["err_status"] in ("zero_denominator_clean", "zero_denominator_degraded")
-            if vec["err_status"] == "zero_denominator_clean":
-                assert vec["expected_err"] == 0.0
-            else:
-                assert vec["expected_err"] is None
+@pytest.mark.parametrize("corpus", CORPORA.values(), ids=CORPORA)
+def test_corpus_expected_values(corpus: dict) -> None:
+    records = [_texts(VECTORS[member]) for member in corpus["members"]]
+    _assert_expected(evaluate(records), corpus["expected"])
+    _assert_expected(evaluate(records[::-1]), corpus["expected"])
 
 
-def test_precision_recall_consistency() -> None:
-    """Verify consistency of TP/FP/FN and undefined handling for P/R."""
-    with FIXTURES_PATH.open(encoding="utf-8") as f:
-        data = json.load(f)
+def test_fixture_ids_are_unique() -> None:
+    assert len(VECTORS) == len(FIXTURES["vectors"])
+    assert len(CORPORA) == len(FIXTURES["corpora"])
 
-    for vec in data["vectors"]:
-        v_id = vec["vector_id"]
-        events = vec["correction_events"]
-        tp = events["tp"]
-        fp = events["fp"]
-        fn = events["fn"]
 
-        # Precision verification
-        pred_denominator = tp + fp
-        if pred_denominator > 0:
-            calc_prec = round(tp / pred_denominator, 6)
-            assert vec["precision"] is not None, f"Precision should not be None in {v_id}"
-            assert round(vec["precision"], 6) == calc_prec
-            assert vec["precision_status"] == "exact"
-        else:
-            assert vec["precision"] is None, f"Precision must be None when TP+FP=0 in {v_id}"
-            assert vec["precision_status"] == "undefined_no_predictions"
+def _cell(value: float | int | None) -> str:
+    if value is None:
+        return "null"
+    return f"{value:.6f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
 
-        # Recall verification
-        target_denominator = tp + fn
-        if target_denominator > 0:
-            calc_rec = round(tp / target_denominator, 6)
-            assert vec["recall"] is not None, f"Recall should not be None in {v_id}"
-            assert round(vec["recall"], 6) == calc_rec
-            assert vec["recall_status"] == "exact"
-        else:
-            assert vec["recall"] is None, f"Recall must be None when TP+FN=0 in {v_id}"
-            assert vec["recall_status"] == "undefined_no_targets"
+
+def test_spec_tables_match_fixtures() -> None:
+    rows = {}
+    for line in SPEC.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        name = cells[0].strip("`")
+        if len(cells) == 8 and (name in VECTORS or name in CORPORA):
+            assert name not in rows
+            rows[name] = cells[1:]
+    assert rows.keys() == VECTORS.keys() | CORPORA.keys()
+    for name, cells in rows.items():
+        e = (VECTORS.get(name) or CORPORA[name])["expected"]
+        assert cells == [
+            *(_cell(e[key]) for key in ("d_baseline", "d_system", "gold_tokens", "err")),
+            f"{e['tp']}/{e['fp']}/{e['fn']}",
+            _cell(e["correction_event_precision"]),
+            _cell(e["correction_event_recall"]),
+        ], name
+
+
+def test_tokenizer_unifies_nfd_but_keeps_compatibility_characters() -> None:
+    text = "tiếng việt"
+    decomposed = unicodedata.normalize("NFD", text)
+    assert decomposed != text
+    assert tokenize_metric(decomposed) == tokenize_metric(text)
+    # The NFD fixture must really be stored decomposed.
+    assert VECTORS["V18_nfd_equals_nfc"]["source_text"] == decomposed
+    assert tokenize_metric("x² ① ½ … ﬁ Ａ") == ["x²", "①", "½", "…", "ﬁ", "Ａ"]
+    assert tokenize_metric(" a b\t\nc ") == ["a", "b", "c"]
+    assert tokenize_metric("hòa") != tokenize_metric("hoà")
+
+
+def test_err_equals_paper_formula_with_raw_accuracy() -> None:
+    for vector in VECTORS.values():
+        source, gold, pred = map(tokenize_metric, _texts(vector))
+        d_base, d_sys = token_distance(source, gold), token_distance(pred, gold)
+        if not gold or not d_base:
+            continue
+        acc_base, acc_sys = (1 - Fraction(d, len(gold)) for d in (d_base, d_sys))
+        paper = (acc_sys - acc_base) / (1 - acc_base)
+        assert paper == Fraction(d_base - d_sys, d_base)
+        assert float(paper) == pytest.approx(vector["expected"]["err"], abs=5e-7)
+
+
+def test_unclipped_err_separates_overgeneration() -> None:
+    mild = VECTORS["V14_overgeneration_6"]["expected"]
+    severe = VECTORS["V15_overgeneration_12"]["expected"]
+    assert severe["err"] < mild["err"]
+    assert severe["bounded_accuracy_system"] == mild["bounded_accuracy_system"] == 0.0
+    assert mild["ter_system"] > 1
+
+
+def test_corpus_err_is_micro_not_mean_of_sentences() -> None:
+    corpus = CORPORA["C01_mixed_lengths"]
+    sentence = [VECTORS[member]["expected"]["err"] for member in corpus["members"]]
+    assert corpus["expected"]["err"] != pytest.approx(sum(sentence) / len(sentence), abs=1e-3)
+
+
+def test_empty_corpus_and_non_string_are_rejected() -> None:
+    with pytest.raises(ValueError):
+        evaluate([])
+    with pytest.raises(ValueError):
+        evaluate([("a", None, "a")])  # type: ignore[list-item]
+
+
+def test_matching_agrees_with_exhaustive_oracle_and_invariants() -> None:
+    rng = random.Random(6)
+    for _ in range(400):
+        source, gold, pred = ([rng.choice("abc") for _ in range(rng.randint(0, 4))] for _ in "123")
+        tp = len(match_correction_events(source, gold, pred))
+        assert tp == _oracle_tp(source, gold, pred), (source, gold, pred)
+        d_gold, d_pred = token_distance(source, gold), token_distance(source, pred)
+        assert 0 <= tp <= min(d_gold, d_pred)
+        # Swapping gold and prediction swaps FP and FN but keeps TP.
+        assert tp == len(match_correction_events(source, pred, gold))
+        # Unshared edits are enough to turn the prediction into gold.
+        assert token_distance(pred, gold) <= d_gold + d_pred - 2 * tp
+        assert len(match_correction_events(source, gold, gold)) == d_gold
+        assert match_correction_events(source, gold, source) == []
+
+
+def test_long_sentence_is_tractable_and_fully_credited() -> None:
+    source = [f"w{i % 7}" for i in range(120)]
+    gold = [f"n{i}" if i % 5 == 0 else token for i, token in enumerate(source)]
+    events = match_correction_events(source, gold, gold)
+    assert len(events) == token_distance(source, gold)

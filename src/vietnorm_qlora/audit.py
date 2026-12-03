@@ -1,6 +1,7 @@
 """Deterministic data leakage and duplicate audit for Vietnamese lexical normalization."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sys
@@ -465,13 +466,25 @@ def audit_splits(
     }
 
 
-def manifest_audit_entry(report: dict[str, Any], audit_scope: str) -> dict[str, Any]:
-    """Counts-only audit summary stored in manifest.json."""
+def sha256_file(path: Path) -> str:
+    """Return the SHA-256 of the file bytes."""
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def manifest_audit_entry(
+    report: dict[str, Any], audit_scope: str, split_sha256: dict[str, str]
+) -> dict[str, Any]:
+    """Audit summary stored in manifest.json: counts and file hashes, no row text."""
     return {
         "status": report["status"],
         "has_leakage": report["has_leakage"],
         "audit_scope": audit_scope,
         "split_sizes": report["split_sizes"],
+        "split_sha256": split_sha256,
         "near_duplicate_config": report["near_duplicate_config"],
         "cross_split_collisions": report["cross_split_audit"],
         "internal_collisions": report["internal_audit"],
@@ -551,6 +564,11 @@ def execute_audit(
         except Exception:
             manifest_data = None
 
+    # Hash before parsing: a file replaced in between no longer matches the manifest.
+    split_sha256 = {
+        name: sha256_file(path)
+        for name, path in (("train", t_path), ("dev", d_path), ("test", s_path))
+    }
     splits = {
         "train": load_split_rows(t_path),
         "dev": load_split_rows(d_path),
@@ -617,7 +635,9 @@ def execute_audit(
             print(f"Audit report written to: {out_report}")
 
     if update_manifest and manifest_data is not None:
-        manifest_data["data_leakage_audit"] = manifest_audit_entry(report, "split_files")
+        manifest_data["data_leakage_audit"] = manifest_audit_entry(
+            report, "split_files", split_sha256
+        )
         with m_path.open("w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest_data, f, ensure_ascii=False, indent=2, sort_keys=True)
             f.write("\n")

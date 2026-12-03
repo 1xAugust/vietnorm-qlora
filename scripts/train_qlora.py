@@ -2,16 +2,39 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from vietnorm_qlora.training_gate import TrainingDataError, check_training_data
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
-    p.add_argument("--train", required=True)
-    p.add_argument("--validation", required=True)
+    p.add_argument("--train", required=True, help="Audited train split (local JSONL file)")
+    p.add_argument("--validation", required=True, help="Audited dev split (local JSONL file)")
+    p.add_argument(
+        "--manifest",
+        type=Path,
+        help="Manifest with a PASS audit of both files (default: manifest.json next to --train)",
+    )
     p.add_argument("--out", default="outputs/qwen15b-qlora")
     p.add_argument("--epochs", type=float, default=2)
-    args = p.parse_args()
+    args = p.parse_args(argv)
+
+    train_path, validation_path = Path(args.train), Path(args.validation)
+    # Must stay before the GPU imports: unaudited data never reaches model loading.
+    try:
+        check_training_data(train_path, validation_path, args.manifest)
+    except TrainingDataError as e:
+        print(f"Refusing to train: {e}", file=sys.stderr)
+        print(
+            "Audit the files first: python scripts/audit_data.py --data-dir <dir> "
+            "--update-manifest (it must report PASS)",
+            file=sys.stderr,
+        )
+        return 2
 
     import torch
     from datasets import load_dataset
@@ -22,7 +45,14 @@ def main() -> None:
     if not torch.cuda.is_available():
         raise RuntimeError("A CUDA GPU is required for this 4-bit training recipe")
 
-    dataset = load_dataset("json", data_files={"train": args.train, "validation": args.validation})
+    # Absolute paths, so the loader cannot read them as URLs.
+    dataset = load_dataset(
+        "json",
+        data_files={
+            "train": str(train_path.absolute()),
+            "validation": str(validation_path.absolute()),
+        },
+    )
     cfg = BitsAndBytesConfig(
         load_in_4bit=True,
         bnb_4bit_quant_type="nf4",
@@ -72,7 +102,8 @@ def main() -> None:
     tokenizer.save_pretrained(args.out)
     print("Saved adapter to", args.out)
     print("Next: evaluate on the held-out test set with fixed generation parameters")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

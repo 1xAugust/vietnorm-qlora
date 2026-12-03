@@ -93,6 +93,13 @@ Output JSON gồm:
 - `count`, `exact_match`, `cer`, `change_rate`: so sánh chuỗi thô;
 - `err_metrics`: ERR theo công thức ViLexNorm ([Nguyen et al., 2024](https://aclanthology.org/2024.eacl-long.85/)) với token Levenshtein theo quy ước dự án, `correction_event_precision`/`correction_event_recall`, count thô và status. Định nghĩa đầy đủ nằm ở [docs/err_spec.md](docs/err_spec.md).
 
+Khớp correction events có giới hạn tài nguyên cho mỗi câu. Nếu có record vượt giới hạn, các giá trị correction-event của cả corpus là `null` với status `resource_limit_exceeded`; ERR và TER vẫn tính đủ mọi record.
+
+```bash
+python -m vietnorm_qlora evaluate --file data/examples.jsonl --no-correction-events
+python -m vietnorm_qlora evaluate --file data/examples.jsonl --max-match-cells 8000000 --max-match-states 5000000 --on-match-limit error
+```
+
 Giới hạn:
 
 - Metric tách token bằng NFC và khoảng trắng, phân biệt hoa/thường, độc lập với tokenizer của Qwen.

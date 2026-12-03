@@ -7,6 +7,8 @@ from typing import Any
 
 from .audit import sha256_file
 
+# load_dataset expands glob patterns and "::" URL chains, so it could open another file.
+PATTERN_MARKERS = ("*", "?", "[", "]", "{", "}", "::")
 ACCEPTED_SCOPES = ("before_subset", "split_files")
 
 
@@ -33,6 +35,17 @@ def check_training_data(train: Path, validation: Path, manifest_path: Path | Non
 
     The manifest defaults to ``manifest.json`` next to the training file.
     """
+    try:
+        _check_training_data(train, validation, manifest_path)
+    except OSError as e:
+        reason = e.strerror or type(e).__name__
+        raise TrainingDataError(f"cannot read {e.filename}: {reason}") from None
+
+
+def _check_training_data(train: Path, validation: Path, manifest_path: Path | None) -> None:
+    for path in (train, validation):
+        if any(marker in str(path.absolute()) for marker in PATTERN_MARKERS):
+            raise TrainingDataError(f"rename or move, path looks like a file pattern: {path}")
     audit = _load_audit(manifest_path or train.parent / "manifest.json")
     if audit.get("status") != "PASS":
         raise TrainingDataError("audit status is not PASS")

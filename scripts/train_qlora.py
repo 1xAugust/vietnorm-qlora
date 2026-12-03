@@ -23,9 +23,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--epochs", type=float, default=2)
     args = p.parse_args(argv)
 
+    train_path, validation_path = Path(args.train), Path(args.validation)
     # Must stay before the GPU imports: unaudited data never reaches model loading.
     try:
-        check_training_data(Path(args.train), Path(args.validation), args.manifest)
+        check_training_data(train_path, validation_path, args.manifest)
     except TrainingDataError as e:
         print(f"Refusing to train: {e}", file=sys.stderr)
         print(
@@ -44,7 +45,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not torch.cuda.is_available():
         raise RuntimeError("A CUDA GPU is required for this 4-bit training recipe")
 
-    dataset = load_dataset("json", data_files={"train": args.train, "validation": args.validation})
+    # Absolute paths, so the loader cannot read them as URLs.
+    dataset = load_dataset(
+        "json",
+        data_files={
+            "train": str(train_path.absolute()),
+            "validation": str(validation_path.absolute()),
+        },
+    )
     cfg = BitsAndBytesConfig(
         load_in_4bit=True,
         bnb_4bit_quant_type="nf4",

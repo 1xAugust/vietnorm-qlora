@@ -318,3 +318,220 @@ def test_parser_error_is_not_chained_to_the_refusal(data_dir):
         training_gate.check_training_data(data_dir / "train.jsonl", data_dir / "dev.jsonl")
     assert error.value.__cause__ is None
     assert error.value.__suppress_context__
+
+
+def write_rows(path, *rows):
+    path.write_text(
+        "".join(
+            json.dumps(prepare_data.format_example(row), ensure_ascii=False) + "\n" for row in rows
+        ),
+        encoding="utf-8",
+    )
+
+
+UNRELATED = {"original": "câu không liên quan gì", "normalized": "hoàn toàn khác"}
+HELD_OUT = ("dev", "test")
+
+
+@pytest.mark.parametrize("how", ["flag", "file on disk"])
+@pytest.mark.parametrize("command", ["script", "cli"])
+@pytest.mark.parametrize("split", HELD_OUT)
+def test_replaced_held_out_split_cannot_turn_fail_into_pass(
+    data_dir, capsys, split, command, how
+):
+    leaked = next(row for row in ROWS if row["type"] == split)
+    write_rows(data_dir / "train.jsonl", ROWS[0], leaked)
+    args = ["--data-dir", str(data_dir), "--update-manifest", "--quiet"]
+    assert audit_data.main(args) == 1
+    assert_refused(train_args(data_dir), capsys, "status")
+    before = (data_dir / "manifest.json").read_bytes()
+
+    if how == "flag":
+        other = data_dir / "other.jsonl"
+        args += [f"--{split}", str(other)]
+    else:
+        other = data_dir / f"{split}.jsonl"
+    write_rows(other, UNRELATED)
+    report = (data_dir / "audit_report.json").read_bytes()
+    if command == "script":
+        assert audit_data.main(args) == 2
+    else:
+        with pytest.raises(SystemExit) as caught:
+            cli.main(["audit", *args])
+        assert caught.value.code == 2
+    err = capsys.readouterr().err
+    assert f"prepared_split_sha256['{split}']" in err and "prepare_data.py" in err
+    assert UNRELATED["original"] not in err
+    # A refused audit must leave the recorded FAIL and the report untouched.
+    assert (data_dir / "manifest.json").read_bytes() == before
+    assert (data_dir / "audit_report.json").read_bytes() == report
+    assert_refused(train_args(data_dir), capsys, "status")
+
+
+@pytest.mark.parametrize("split", HELD_OUT)
+def test_held_out_split_may_move_but_not_change(data_dir, split):
+    moved = data_dir / "moved.jsonl"
+    (data_dir / f"{split}.jsonl").rename(moved)
+    args = ["--data-dir", str(data_dir), "--update-manifest", "--quiet", f"--{split}", str(moved)]
+    assert audit_data.main(args) == 0
+    extra = ["--validation", str(moved)] if split == "dev" else []
+    assert_allowed(train_args(data_dir, *extra))
+
+
+@pytest.mark.parametrize(
+    "value", [None, [], {}, "x", {"dev": None, "test": None}, {"dev": "", "test": ""}],
+    ids=["null", "list", "empty", "str", "null hashes", "blank hashes"],
+)
+def test_manifest_without_prepared_hashes_is_refused(data_dir, capsys, value):
+    edit_manifest(data_dir, lambda m: m.update(prepared_split_sha256=value))
+    assert_refused(train_args(data_dir), capsys, "prepare_data.py")
+    before = (data_dir / "manifest.json").read_bytes()
+    args = ["--data-dir", str(data_dir), "--update-manifest", "--quiet"]
+    assert audit_data.main(args) == 2
+    assert "prepare_data.py" in capsys.readouterr().err
+    assert (data_dir / "manifest.json").read_bytes() == before
+
+
+def test_manifest_from_before_prepared_hashes_is_refused(data_dir, capsys):
+    edit_manifest(data_dir, lambda m: m.pop("prepared_split_sha256"))
+    assert_refused(train_args(data_dir), capsys, "prepare_data.py")
+
+
+@pytest.mark.parametrize("field", ["prepared", "audited"])
+@pytest.mark.parametrize("value", ["0" * 64, None, 5, "delete"])
+@pytest.mark.parametrize("split", HELD_OUT)
+def test_audited_held_out_hash_must_equal_the_prepared_hash(
+    data_dir, capsys, split, value, field
+):
+    def change(manifest):
+        if field == "prepared":
+            hashes = manifest["prepared_split_sha256"]
+        else:
+            hashes = manifest["data_leakage_audit"]["split_sha256"]
+        if value == "delete":
+            del hashes[split]
+        else:
+            hashes[split] = value
+
+    edit_manifest(data_dir, change)
+    assert_refused(train_args(data_dir), capsys, f"prepared_split_sha256['{split}']")
+
+
+def test_equal_but_invalid_hashes_are_refused(data_dir, capsys):
+    def change(manifest):
+        manifest["prepared_split_sha256"]["test"] = None
+        manifest["data_leakage_audit"]["split_sha256"]["test"] = None
+
+    edit_manifest(data_dir, change)
+    assert_refused(train_args(data_dir), capsys, "prepared_split_sha256['test']")
+
+
+def test_gate_does_not_need_the_test_file(data_dir):
+    (data_dir / "test.jsonl").unlink()
+    assert_allowed(train_args(data_dir))
+
+
+def test_gate_never_opens_the_test_file(data_dir, monkeypatch):
+    opened = []
+    original = training_gate.sha256_file
+    monkeypatch.setattr(
+        training_gate, "sha256_file", lambda path: opened.append(path.name) or original(path)
+    )
+    assert_allowed(train_args(data_dir))
+    assert opened == ["train.jsonl", "dev.jsonl"]
+
+
+@pytest.mark.parametrize("command", ["prepare", "audit"])
+def test_loose_threshold_does_not_open_the_gate(tmp_path, monkeypatch, capsys, command):
+    near = {"original": "0123456788", "normalized": "khác", "type": "train"}
+    install_fake_datasets(monkeypatch, FakeDataset([*ROWS, near]))
+    args = ["--audit", "--output-dir", str(tmp_path)]
+    assert prepare_data.main(args) == 1
+    if command == "prepare":
+        assert prepare_data.main([*args, "--near-threshold", "1.0"]) == 0
+    else:
+        assert prepare_data.main(args[1:]) == 0
+        args = ["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]
+        assert audit_data.main([*args, "--near-threshold", "1.0"]) == 0
+    assert_refused(train_args(tmp_path), capsys, "threshold")
+
+
+@pytest.mark.parametrize("threshold", ["0.85", "0.7", "0.01"])
+def test_default_and_stricter_thresholds_are_allowed(data_dir, threshold):
+    rows = ["--data-dir", str(data_dir), "--update-manifest", "--quiet"]
+    # Stricter audits may find collisions; only the recorded config is under test here.
+    assert audit_data.main(rows) == 0
+    edit_manifest(
+        data_dir,
+        lambda m: m["data_leakage_audit"]["near_duplicate_config"].update(
+            threshold=float(threshold)
+        ),
+    )
+    assert_allowed(train_args(data_dir))
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [0.8500001, 0.9, 1.0, 1, 0, 0.0, -0.5, True, False, None, "0.85", [0.85],
+     float("nan"), float("inf"), float("-inf")],
+)
+def test_invalid_threshold_is_refused(data_dir, capsys, threshold):
+    edit_manifest(
+        data_dir,
+        lambda m: m["data_leakage_audit"]["near_duplicate_config"].update(threshold=threshold),
+    )
+    assert_refused(train_args(data_dir), capsys, "threshold")
+
+
+@pytest.mark.parametrize("config", [None, [], "x", {}, "delete"])
+def test_missing_near_duplicate_config_is_refused(data_dir, capsys, config):
+    def change(manifest):
+        audit = manifest["data_leakage_audit"]
+        if config == "delete":
+            del audit["near_duplicate_config"]
+        else:
+            audit["near_duplicate_config"] = config
+
+    edit_manifest(data_dir, change)
+    assert_refused(train_args(data_dir), capsys, "near_duplicate_config")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("method", "none"), ("unicode_normalization", "NFKC"), ("case_fold", False),
+        ("case_fold", 1), ("collapse_whitespace", False), ("collapse_whitespace", 1.0),
+        ("extra", True), ("method", "delete"),
+    ],
+)
+def test_changed_near_duplicate_config_is_refused(data_dir, capsys, field, value):
+    def change(manifest):
+        config = manifest["data_leakage_audit"]["near_duplicate_config"]
+        if value == "delete":
+            del config[field]
+        else:
+            config[field] = value
+
+    edit_manifest(data_dir, change)
+    assert_refused(train_args(data_dir), capsys, "near_duplicate_config")
+
+
+def test_train_subset_with_its_own_manifest_is_allowed(data_dir, capsys):
+    subset = data_dir / "subset"
+    subset.mkdir()
+    write_rows(subset / "train.jsonl", ROWS[0], ROWS[1])
+    args = train_args(data_dir)
+    args[1] = str(subset / "train.jsonl")
+    assert_refused([*args, "--manifest", str(data_dir / "manifest.json")], capsys, "split_sha256")
+    manifest = subset / "manifest.json"
+    manifest.write_bytes((data_dir / "manifest.json").read_bytes())
+    assert audit_data.main([
+        "--data-dir", str(data_dir), "--train", str(subset / "train.jsonl"),
+        "--manifest", str(manifest), "--update-manifest", "--quiet",
+    ]) == 0
+    assert_allowed(args)
+
+
+def test_audit_without_update_manifest_does_not_need_prepared_hashes(data_dir):
+    (data_dir / "manifest.json").unlink()
+    assert audit_data.main(["--data-dir", str(data_dir), "--quiet"]) == 0

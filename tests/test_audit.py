@@ -23,6 +23,7 @@ from vietnorm_qlora.audit import (
     load_split_rows,
     parse_jsonl_row,
     validate_threshold,
+    sha256_file,
 )
 from vietnorm_qlora.evaluation import edit_distance
 
@@ -300,6 +301,15 @@ def test_audit_deterministic_output():
     assert b1 == b2
 
 
+def prepared_hashes(data_dir) -> dict[str, dict[str, str]]:
+    """Manifest fields that prepare_data.py records for the held-out splits."""
+    return {
+        "prepared_split_sha256": {
+            name: sha256_file(data_dir / f"{name}.jsonl") for name in ("dev", "test")
+        }
+    }
+
+
 def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
     clean_dir = tmp_path / "clean"
     clean_dir.mkdir()
@@ -309,7 +319,14 @@ def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
             encoding="utf-8",
         )
     (clean_dir / "manifest.json").write_text(
-        json.dumps({"dataset_identifier": "test/clean", "fingerprint": "abc-123"}, ensure_ascii=False) + "\n",
+        json.dumps(
+            {
+                "dataset_identifier": "test/clean",
+                "fingerprint": "abc-123",
+                **prepared_hashes(clean_dir),
+            },
+            ensure_ascii=False,
+        ) + "\n",
         encoding="utf-8",
     )
 
@@ -586,7 +603,9 @@ def test_manifest_audit_from_files_records_its_scope(tmp_path):
             json.dumps({"original": f"{name} orig", "normalized": f"{name} n"}) + "\n",
             encoding="utf-8",
         )
-    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(prepared_hashes(tmp_path)), encoding="utf-8"
+    )
     assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["data_leakage_audit"]["audit_scope"] == "split_files"

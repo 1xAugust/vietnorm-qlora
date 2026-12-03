@@ -122,9 +122,20 @@ Bất biến được test: `0 ≤ TP ≤ min(D(S,G), D(S,P))`; `P = G ⇒ FP = 
 | Corpus rỗng | `ValueError` | – |
 | Còn lại | số thực | `defined` |
 
+- `correction_event_status` là `computed`, `not_requested` hoặc `resource_limit_exceeded`; xem mục 5.1.
 - Không thay `null` bằng 0 khi tính toán, lưu hoặc vẽ biểu đồ.
 - Gold rỗng (0 token) hợp lệ: vẫn đóng góp vào `D_b`, `D_s` và event; ERR vẫn xác định nếu `D_b > 0`.
 - **Câu sạch** là câu có `D(S, G) = 0`. `clean_preservation_rate` = số câu sạch có `D(P, G) = 0` / số câu sạch. Chỉ số này và `token_exact_matches` (số câu có `D(P, G) = 0`) phân biệt hai tình huống mẫu số 0. `token_exact_matches` so sánh sau tokenizer metric nên **khác** `exact_match` so chuỗi thô hiện có.
+
+### 5.1 Giới hạn tài nguyên và chế độ chỉ tính ERR
+
+Bổ sung theo review PR #23; không đổi sáu quy ước và không đổi giá trị của vector nào.
+
+- ERR, TER, bounded accuracy, số câu khớp và câu sạch **luôn** được tính trên mọi record, độc lập với correction events.
+- Khớp correction events có hai giới hạn cho mỗi câu: `max_table_cells` (tổng số ô bốn bảng khoảng cách, `2(|S|+1)(|G|+|P|+2)`, kiểm tra trước khi cấp phát) và `max_states` (số trạng thái `(i, j, k)`, kiểm tra trước khi chạy DP).
+- Khi có ít nhất một record vượt giới hạn: `tp`, `fp`, `fn`, precision và recall của **cả corpus** là `null` với status `resource_limit_exceeded`; `correction_event_over_limit` liệt kê mọi record vượt. Chế độ `error` ném `MatchLimitError`. Không bỏ record, không cắt token, không tính micro-average trên phần còn lại.
+- Chế độ chỉ tính ERR trả `null` với status `not_requested`. Các status này thay cho status ở bảng trên.
+- Trường hợp `S = G`, `S = P`, `G = P` có TP đã biết nên không cần DP và không chịu giới hạn. Khi số trạng thái lớn hơn số ô bảng và hai phía không có event chung nào, TP = 0 và cũng không cần DP.
 
 ## 6. Quy ước 6 — Micro-average
 
@@ -194,7 +205,7 @@ Ví dụ C02: V04 (`D_b=2, D_s=0`) và V09 (`D_b=0, D_s=2`) ⇒ ERR = (2−2)/2 
 
 - [x] **Quy ước 1** — duyệt có sửa: NFC, whitespace, phân biệt hoa/thường.
 - [x] **Quy ước 2** — duyệt có sửa: TER thô, ERR theo mức giảm edit distance, không clipping.
-- [x] **Quy ước 3** — bác cách gộp event liền kề; yêu cầu event theo từng token và alignment tất định. Thuật toán cụ thể ở mục 4.2–4.3 là đề xuất đáp ứng yêu cầu đó, **được xem xét khi review PR #22**.
+- [x] **Quy ước 3** — bác cách gộp event liền kề; yêu cầu event theo từng token và alignment tất định. Thuật toán cụ thể ở mục 4.2–4.3 được maintainer chấp nhận ngày 2026-12-03.
 - [x] **Quy ước 4** — duyệt.
 - [x] **Quy ước 5** — duyệt có sửa: `null` ở cả hai trường hợp.
 - [x] **Quy ước 6** — duyệt.

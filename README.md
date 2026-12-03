@@ -16,7 +16,8 @@ Cặp trên chỉ dùng để minh họa, **không phải annotation chính th�
 - Xây dựng pipeline dễ sử dụng cho bài toán chuẩn hóa văn bản tiếng Việt trên mạng xã hội.
 - Hỗ trợ thí nghiệm QLoRA có thể tái lập với model mở cỡ nhỏ.
 - Đánh giá minh bạch bằng identity baseline, exact match và character error rate (CER).
-- Error Reduction Rate (ERR) tương thích với bài báo, demo tương tác và adapter tải xuống mới nằm trong roadmap, chưa được phát hành.
+- Error Reduction Rate (ERR) và correction-event precision/recall theo [đặc tả dự án](docs/err_spec.md); chưa chứng minh tương thích với evaluator của bài báo.
+- Demo tương tác và adapter tải xuống nằm trong roadmap, chưa được phát hành.
 
 ## Bắt đầu nhanh: không cần GPU hoặc dataset
 
@@ -87,7 +88,24 @@ Script hiện dùng 4-bit NF4 BitsAndBytes, PEFT LoRA rank 16 và TRL `SFTTraine
 python -m vietnorm_qlora evaluate --file data/examples.jsonl
 ```
 
-Các metric đã có: sentence exact match, CER, change rate và count. Các metric này **không thay thế ERR token-aligned của bài báo ViLexNorm**; không được công bố kết quả paper-comparable trước khi ERR được triển khai và kiểm thử đúng phương pháp.
+Output JSON gồm:
+
+- `count`, `exact_match`, `cer`, `change_rate`: so sánh chuỗi thô;
+- `err_metrics`: ERR theo công thức ViLexNorm ([Nguyen et al., 2024](https://aclanthology.org/2024.eacl-long.85/)) với token Levenshtein theo quy ước dự án, `correction_event_precision`/`correction_event_recall`, count thô và status. Định nghĩa đầy đủ nằm ở [docs/err_spec.md](docs/err_spec.md).
+
+Khớp correction events có giới hạn tài nguyên cho mỗi câu. Nếu có record vượt giới hạn, các giá trị correction-event của cả corpus là `null` với status `resource_limit_exceeded`; ERR và TER vẫn tính đủ mọi record.
+
+```bash
+python -m vietnorm_qlora evaluate --file data/examples.jsonl --no-correction-events
+python -m vietnorm_qlora evaluate --file data/examples.jsonl --max-match-cells 8000000 --max-match-states 5000000 --on-match-limit error
+```
+
+Giới hạn:
+
+- Metric tách token bằng NFC và khoảng trắng, phân biệt hoa/thường, độc lập với tokenizer của Qwen.
+- Giá trị không xác định là `null` kèm status; không thay bằng 0. ERR không bị chặn dưới.
+- Tác giả ViLexNorm không công bố evaluator, nên kết quả **không** được gọi là paper-compatible và precision/recall không được so trực tiếp với Bảng 3 của bài báo.
+- TP lấy mức khớp lớn nhất giữa các alignment tối ưu nên có thể lạc quan khi token lặp; metric không đo tương đương ngữ nghĩa.
 
 ## Trạng thái và đóng góp
 

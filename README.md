@@ -80,6 +80,8 @@ Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp ph
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --out outputs/qwen15b-qlora
 ```
 
+Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` khớp SHA-256 của file train và dev. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
+
 Script hiện dùng 4-bit NF4 BitsAndBytes, PEFT LoRA rank 16 và TRL `SFTTrainer`. API của Transformers, TRL hoặc PEFT có thể thay đổi; công thức chưa được xác minh end-to-end. Không thay đổi hyperparameters hoặc base model mà không ghi nhận đó là một biến thí nghiệm riêng.
 
 ## Đánh giá (evaluation)

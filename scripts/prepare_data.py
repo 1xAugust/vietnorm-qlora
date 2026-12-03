@@ -76,6 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         NearDuplicateConfig,
         audit_splits,
         manifest_audit_entry,
+        sha256_file,
         validate_threshold,
     )
 
@@ -127,12 +128,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "after_subset": len(rows),
         }
 
-    audit_entry = None
+    report = None
     if args.audit:
         report = audit_splits(
             audit_records, config=NearDuplicateConfig(threshold=args.near_threshold)
         )
-        audit_entry = manifest_audit_entry(report, "before_subset")
         if report["has_leakage"]:
             totals = ", ".join(f"{k}={v}" for k, v in report["collision_totals"].items())
             print(f"Audit FAIL: {totals}", file=sys.stderr)
@@ -163,8 +163,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "unique_type_values": sorted(unique_type_values),
         "split_counts": split_counts,
     }
-    if audit_entry is not None:
-        manifest["data_leakage_audit"] = audit_entry
+    if report is not None:
+        split_sha256 = {
+            name: sha256_file(args.output_dir / f"{name}.jsonl") for name in SPLIT_NAMES
+        }
+        manifest["data_leakage_audit"] = manifest_audit_entry(
+            report, "before_subset", split_sha256
+        )
     manifest_path = args.output_dir / "manifest.json"
     with manifest_path.open("w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2, sort_keys=True)

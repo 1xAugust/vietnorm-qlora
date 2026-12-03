@@ -60,8 +60,10 @@ Không thay đổi schema, ý nghĩa trường hoặc membership của split mà
     - Đo độ tương đồng bằng normalized Levenshtein similarity: $1.0 - \frac{\text{edit\_distance}}{\max(\text{len}_1, \text{len}_2)}$;
     - Threshold mặc định là `0.85` (cấu hình được qua `--near-threshold`).
   - **Bảo mật và an toàn dữ liệu**: báo cáo mặc định không xuất nội dung raw text của hàng dữ liệu nhằm tuân thủ điều kiện bản quyền ViLexNorm và tránh rò rỉ dữ liệu.
-  - **Trạng thái và exit code**: fixture/split sạch trả trạng thái `PASS` và exit code `0`; nếu phát hiện duplicate/leakage, trả trạng thái `FAIL` và exit code `1`.
-  - **Ghi nhận vào manifest**: cờ `--update-manifest` ghi cấu hình near-duplicate, trạng thái audit và số lượng collision trực tiếp vào `manifest.json`.
+  - **Trạng thái và exit code**: fixture/split sạch trả trạng thái `PASS` và exit code `0`; nếu phát hiện duplicate/leakage, trả trạng thái `FAIL` và exit code `1`. Thiếu split, thừa split hoặc split rỗng là lỗi (exit code `2`), không phải `PASS`.
+  - **Audit khi chuẩn bị dữ liệu**: `prepare_data.py --audit` kiểm tra toàn bộ split trước khi cắt `--max-train` và trước khi ghi file. Nếu `FAIL`, không file nào được ghi và exit code là `1`; file cũ trong thư mục output được giữ nguyên. `--allow-leakage` cho phép ghi nhưng manifest vẫn ghi `FAIL`.
+  - **Ngưỡng**: so sánh bằng số hữu tỉ chính xác, nên cặp có độ tương đồng đúng bằng ngưỡng được tính là near-duplicate.
+  - **Ghi nhận vào manifest**: cờ `--update-manifest` ghi cấu hình near-duplicate, trạng thái audit và số lượng collision trực tiếp vào `manifest.json`. `audit_scope` là `before_subset` (toàn bộ split, từ `prepare_data.py`) hoặc `split_files` (file trên đĩa, từ `audit_data.py`); lần ghi sau thay lần ghi trước.
 - Không đưa nội dung dataset có giấy phép hạn chế hoặc dữ liệu cá nhân vào Issue, log, fixture, prompt mẫu hay Pull Request.
 
 ## Fixture trong repository

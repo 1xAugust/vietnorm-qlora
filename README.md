@@ -69,7 +69,8 @@ Pipeline audit kiểm tra deterministic:
 - Trùng lặp chéo split giữa `train-dev`, `train-test`, `dev-test`: exact `original`, exact `normalized`, exact full pair, `inconsistent_target`, và near-duplicate input;
 - Near-duplicate Unicode tiếng Việt: chuẩn hóa Unicode NFC, case-folding, gộp khoảng trắng thừa và tính normalized Levenshtein similarity với threshold mặc định `0.85` (cấu hình được qua `--near-threshold`);
 - An toàn dữ liệu: báo cáo tổng hợp chỉ xuất số lượng count, mặc định không để lộ raw text của dataset;
-- Exit behavior: trả exit code `0` khi sạch (PASS) và exit code khác `0` (`1`) khi phát hiện leakage (FAIL).
+- Exit behavior: trả exit code `0` khi sạch (PASS) và exit code khác `0` (`1`) khi phát hiện leakage (FAIL), `2` khi thiếu split hoặc split rỗng.
+- `prepare_data.py --audit` audit toàn bộ split trước `--max-train`; nếu FAIL thì không ghi file và trả exit code `1`, trừ khi dùng `--allow-leakage`.
 
 ## Huấn luyện QLoRA (GPU / thử nghiệm)
 

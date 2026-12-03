@@ -5,6 +5,7 @@ import argparse
 import json
 import random
 import re
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def _resolved_revision(dataset: object, requested_revision: str | None) -> str |
     return None
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--dataset", default="visolex/ViLexNorm")
     p.add_argument("--revision", help="Dataset revision or commit to load")
@@ -50,7 +51,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     p.add_argument(
         "--audit",
         action="store_true",
-        help="Run data leakage and collision audit after preparing splits",
+        help="Audit the complete splits before --max-train; on FAIL write nothing and exit 1",
+    )
+    p.add_argument(
+        "--allow-leakage",
+        action="store_true",
+        help="With --audit: write the splits even on FAIL; the manifest still records FAIL",
     )
     p.add_argument(
         "--near-threshold",
@@ -63,7 +69,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.max_train < 0:
         p.error("--max-train must be nonnegative")
 
-    from vietnorm_qlora.audit import NearDuplicateConfig, audit_splits, validate_threshold
+    if args.allow_leakage and not args.audit:
+        p.error("--allow-leakage requires --audit")
+
+    from vietnorm_qlora.audit import (
+        NearDuplicateConfig,
+        audit_splits,
+        manifest_audit_entry,
+        validate_threshold,
+    )
 
     try:
         validate_threshold(args.near_threshold)
@@ -94,11 +108,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
 
     splits = {}
+    audit_records = {}
     split_counts = {}
     for value in SPLIT_NAMES:
         ds = all_rows.filter(lambda row: row["type"] == value)
         before_subset = len(ds)
         rows = [dict(row) for row in ds]
+        audit_records[value] = [
+            {"original": r["original"], "normalized": r["normalized"]} for r in rows
+        ]
         if value == "train":
             random.Random(args.seed).shuffle(rows)
             if args.max_train:
@@ -108,6 +126,23 @@ def main(argv: Sequence[str] | None = None) -> None:
             "before_subset": before_subset,
             "after_subset": len(rows),
         }
+
+    audit_entry = None
+    if args.audit:
+        report = audit_splits(
+            audit_records, config=NearDuplicateConfig(threshold=args.near_threshold)
+        )
+        audit_entry = manifest_audit_entry(report, "before_subset")
+        if report["has_leakage"]:
+            totals = ", ".join(f"{k}={v}" for k, v in report["collision_totals"].items())
+            print(f"Audit FAIL: {totals}", file=sys.stderr)
+            if not args.allow_leakage:
+                print(
+                    f"No file was written; files already in {args.output_dir} come from an "
+                    "older run.",
+                    file=sys.stderr,
+                )
+                return 1
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for name, rows in splits.items():
@@ -128,33 +163,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         "unique_type_values": sorted(unique_type_values),
         "split_counts": split_counts,
     }
-    if args.audit:
-        split_records = {
-            name: [{"original": r["original"], "normalized": r["normalized"]} for r in rows]
-            for name, rows in splits.items()
-        }
-        config = NearDuplicateConfig(threshold=args.near_threshold)
-        audit_res = audit_splits(
-            split_records,
-            config=config,
-            manifest_data=manifest,
-            manifest_path=args.output_dir / "manifest.json",
-        )
-        manifest["data_leakage_audit"] = {
-            "status": audit_res["status"],
-            "has_leakage": audit_res["has_leakage"],
-            "near_duplicate_config": audit_res["near_duplicate_config"],
-            "cross_split_collisions": audit_res["cross_split_audit"],
-            "internal_collisions": audit_res["internal_audit"],
-            "collision_totals": audit_res["collision_totals"],
-        }
+    if audit_entry is not None:
+        manifest["data_leakage_audit"] = audit_entry
     manifest_path = args.output_dir / "manifest.json"
     with manifest_path.open("w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2, sort_keys=True)
         f.write("\n")
     print(f"manifest: {manifest_path}")
     print("Reminder: output split membership follows original ViLexNorm `type`. Do not tune on test.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

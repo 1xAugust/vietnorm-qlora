@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from .evaluation import edit_distance
 
 DEFAULT_NEAR_THRESHOLD = 0.85
+REQUIRED_SPLITS = ("train", "dev", "test")
 SPLIT_PAIRS = (("train", "dev"), ("train", "test"), ("dev", "test"))
 
 
@@ -59,6 +62,16 @@ def canonicalize(text: str, config: NearDuplicateConfig | None = None) -> str:
     return normalized
 
 
+def _exact_threshold(threshold: float) -> Fraction:
+    """Decimal value of the threshold, so 0.9 means 9/10 and not its binary rounding."""
+    return Fraction(repr(float(threshold)))
+
+
+def _max_distance(threshold: Fraction, max_len: int) -> int:
+    """Largest distance d with 1 - d / max_len >= threshold."""
+    return math.floor((1 - threshold) * max_len)
+
+
 def bounded_edit_distance(a: str, b: str, max_dist: int) -> int | None:
     """Levenshtein edit distance with early exit when exceeding max_dist."""
     if abs(len(a) - len(b)) > max_dist:
@@ -91,7 +104,7 @@ def calculate_similarity(
     max_len = max(len(ca), len(cb))
     if max_len == 0:
         return 1.0
-    max_dist = int((1.0 - config.threshold) * max_len)
+    max_dist = _max_distance(_exact_threshold(config.threshold), max_len)
     dist = bounded_edit_distance(ca, cb, max_dist)
     if dist is None:
         dist = edit_distance(ca, cb)
@@ -174,14 +187,14 @@ def _find_near_duplicate_pairs(
         can_b = canonicalize(raw_b, config)
         by_len_b[len(can_b)].append((raw_b, can_b))
 
-    th = config.threshold
+    th = _exact_threshold(config.threshold)
     count = 0
     lengths_a = sorted(by_len_a.keys())
 
     for L_a in lengths_a:
         items_a = by_len_a[L_a]
-        min_L = int(th * L_a)
-        max_L = int(L_a / th) if th > 0 else 10**6
+        min_L = math.ceil(th * L_a)
+        max_L = math.floor(L_a / th)
 
         if is_internal:
             target_lengths = [L for L in lengths_a if min_L <= L <= max_L and L >= L_a]
@@ -194,7 +207,7 @@ def _find_near_duplicate_pairs(
             if max_len == 0:
                 continue
 
-            max_dist = int((1.0 - th) * max_len)
+            max_dist = _max_distance(th, max_len)
 
             if max_dist == 0:
                 # Similarity requires distance 0 (exact canonical match with distinct raw text)
@@ -346,9 +359,22 @@ def audit_splits(
     manifest_data: dict[str, Any] | None = None,
     manifest_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Execute complete deterministic audit on train/dev/test splits."""
+    """Execute complete deterministic audit on train/dev/test splits.
+
+    Raises ValueError unless exactly these splits are given and none is empty: a missing
+    comparison must not look like a PASS.
+    """
     if config is None:
         config = NearDuplicateConfig()
+
+    problems = {
+        "missing": set(REQUIRED_SPLITS) - set(splits),
+        "unexpected": set(splits) - set(REQUIRED_SPLITS),
+        "empty": {name for name in REQUIRED_SPLITS if name in splits and not splits[name]},
+    }
+    details = [f"{kind}: {', '.join(sorted(names))}" for kind, names in problems.items() if names]
+    if details:
+        raise ValueError("Audit needs non-empty train, dev and test splits; " + "; ".join(details))
 
     split_sizes = {name: len(rows) for name, rows in sorted(splits.items())}
 
@@ -358,17 +384,7 @@ def audit_splits(
 
     cross_split_audit: dict[str, dict[str, int]] = {}
     for a, b in SPLIT_PAIRS:
-        pair_key = f"{a}-{b}"
-        if a in splits and b in splits:
-            cross_split_audit[pair_key] = audit_split_pair(splits[a], splits[b], config)
-        else:
-            cross_split_audit[pair_key] = {
-                "exact_full_pair": 0,
-                "exact_original": 0,
-                "inconsistent_target": 0,
-                "exact_normalized": 0,
-                "near_duplicate_original": 0,
-            }
+        cross_split_audit[f"{a}-{b}"] = audit_split_pair(splits[a], splits[b], config)
 
     cross_split_collisions = sum(
         res["exact_original"] + res["near_duplicate_original"]
@@ -446,6 +462,20 @@ def audit_splits(
         "internal_audit": internal_audit,
         "cross_split_audit": cross_split_audit,
         "collision_totals": collision_totals,
+    }
+
+
+def manifest_audit_entry(report: dict[str, Any], audit_scope: str) -> dict[str, Any]:
+    """Counts-only audit summary stored in manifest.json."""
+    return {
+        "status": report["status"],
+        "has_leakage": report["has_leakage"],
+        "audit_scope": audit_scope,
+        "split_sizes": report["split_sizes"],
+        "near_duplicate_config": report["near_duplicate_config"],
+        "cross_split_collisions": report["cross_split_audit"],
+        "internal_collisions": report["internal_audit"],
+        "collision_totals": report["collision_totals"],
     }
 
 
@@ -528,12 +558,16 @@ def execute_audit(
     }
 
     config = NearDuplicateConfig(threshold=validated_threshold)
-    report = audit_splits(
-        splits,
-        config=config,
-        manifest_data=manifest_data,
-        manifest_path=m_path if manifest_data is not None else None,
-    )
+    try:
+        report = audit_splits(
+            splits,
+            config=config,
+            manifest_data=manifest_data,
+            manifest_path=m_path if manifest_data is not None else None,
+        )
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
 
     if not quiet:
         if format_as_json:
@@ -583,14 +617,7 @@ def execute_audit(
             print(f"Audit report written to: {out_report}")
 
     if update_manifest and manifest_data is not None:
-        manifest_data["data_leakage_audit"] = {
-            "status": report["status"],
-            "has_leakage": report["has_leakage"],
-            "near_duplicate_config": report["near_duplicate_config"],
-            "cross_split_collisions": report["cross_split_audit"],
-            "internal_collisions": report["internal_audit"],
-            "collision_totals": report["collision_totals"],
-        }
+        manifest_data["data_leakage_audit"] = manifest_audit_entry(report, "split_files")
         with m_path.open("w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest_data, f, ensure_ascii=False, indent=2, sort_keys=True)
             f.write("\n")

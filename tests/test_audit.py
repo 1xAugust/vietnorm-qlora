@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 import unicodedata
+from fractions import Fraction
 
 import pytest
 
@@ -44,9 +45,9 @@ def _brute_force_oracle_internal(strings: list[str], threshold: float) -> int:
             if max_len == 0:
                 count += 1
                 continue
-            max_dist = int((1.0 - threshold) * max_len)
             dist = edit_distance(can_a, can_b)
-            if dist <= max_dist:
+            # Exact arithmetic on the definition, independent of the implementation.
+            if 1 - Fraction(dist, max_len) >= Fraction(str(threshold)):
                 count += 1
     return count
 
@@ -69,9 +70,9 @@ def _brute_force_oracle_cross(
             if max_len == 0:
                 count += 1
                 continue
-            max_dist = int((1.0 - threshold) * max_len)
             dist = edit_distance(can_a, can_b)
-            if dist <= max_dist:
+            # Exact arithmetic on the definition, independent of the implementation.
+            if 1 - Fraction(dist, max_len) >= Fraction(str(threshold)):
                 count += 1
     return count
 
@@ -460,3 +461,133 @@ def test_vietnorm_cli_audit_subcommand(tmp_path, capsys):
     report = json.loads(captured.out)
     assert report["status"] == "PASS"
     assert report["has_leakage"] is False
+
+
+@pytest.mark.parametrize(
+    ("threshold", "changes"), [(0.7, 3), (0.75, 25), (0.8, 2), (0.85, 15), (0.9, 1), (0.95, 5)]
+)
+def test_similarity_equal_to_threshold_is_a_near_duplicate(threshold, changes):
+    # The length makes changes / length equal to 1 - threshold exactly.
+    length = round(changes / (1 - threshold))
+    source = "".join(chr(0x4E00 + i) for i in range(length))
+    at_threshold = source[:-changes] + "x" * changes
+    below = source[: -changes - 1] + "x" * (changes + 1)
+    cfg = NearDuplicateConfig(threshold=threshold)
+    assert calculate_similarity(source, at_threshold, cfg) == threshold
+    for other, expected in ((at_threshold, 1), (below, 0)):
+        assert _find_near_duplicate_pairs([source], [other], cfg) == expected
+        assert _find_near_duplicate_pairs(sorted([source, other]), None, cfg) == expected
+
+
+@pytest.mark.parametrize("threshold", [0.7, 0.8, 0.85, 0.9, 0.95])
+def test_length_difference_at_threshold_is_a_near_duplicate(threshold):
+    cfg = NearDuplicateConfig(threshold=threshold)
+    for length in range(1, 61):
+        longer = "".join(chr(0x4E00 + i) for i in range(length))
+        for removed in range(1, length):
+            shorter = longer[:-removed]
+            expected = int(1 - Fraction(removed, length) >= Fraction(str(threshold)))
+            assert _find_near_duplicate_pairs([longer], [shorter], cfg) == expected
+            assert _find_near_duplicate_pairs([shorter], [longer], cfg) == expected
+
+
+ROW = {"original": "a b c", "normalized": "x"}
+
+
+@pytest.mark.parametrize(
+    ("splits", "message"),
+    [
+        ({"train": [ROW]}, "missing: dev, test"),
+        ({}, "missing: dev, test, train"),
+        (
+            {"train": [ROW], "dev": [ROW], "test": [ROW], "extra": [ROW]},
+            "unexpected: extra",
+        ),
+        ({"train": [ROW], "dev": [], "test": [ROW]}, "empty: dev"),
+    ],
+)
+def test_audit_requires_exactly_three_nonempty_splits(splits, message):
+    with pytest.raises(ValueError, match=message):
+        audit_splits(splits)
+
+
+def test_audit_cli_reports_empty_split_without_a_report(tmp_path, capsys):
+    for name in ("train", "dev", "test"):
+        text = "" if name == "test" else json.dumps(ROW) + "\n"
+        (tmp_path / f"{name}.jsonl").write_text(text, encoding="utf-8")
+    assert audit_data.main(["--data-dir", str(tmp_path), "--allow-leakage"]) == 2
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["audit", "--data-dir", str(tmp_path)])
+    assert caught.value.code == 2
+    assert "empty: test" in capsys.readouterr().err
+    assert not (tmp_path / "audit_report.json").exists()
+
+
+def _prepared_rows(train_original: str = "bí mật train") -> list[dict[str, str]]:
+    return [
+        {"original": train_original, "normalized": "đích train", "type": "train"},
+        {"original": "một câu khác hẳn", "normalized": "đích hai", "type": "train"},
+        {"original": "hôm qua mưa", "normalized": "đích dev", "type": "dev"},
+        {"original": "bí mật test", "normalized": "đích test", "type": "test"},
+    ]
+
+
+def test_prepare_data_audit_blocks_leakage_before_writing(tmp_path, monkeypatch, capsys):
+    install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
+    out_dir = tmp_path / "blocked"
+    assert prepare_data.main(["--output-dir", str(out_dir), "--audit"]) == 1
+    assert not out_dir.exists()
+    captured = capsys.readouterr()
+    assert "cross_split_exact_original=1" in captured.err
+    assert "bí mật" not in captured.out + captured.err
+
+
+def test_prepare_data_blocked_audit_keeps_previous_output(tmp_path, monkeypatch, capsys):
+    install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows()))
+    assert prepare_data.main(["--output-dir", str(tmp_path), "--audit"]) == 0
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
+    assert prepare_data.main(["--output-dir", str(tmp_path), "--audit"]) == 1
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert "older run" in capsys.readouterr().err
+
+
+def test_prepare_data_audit_covers_train_rows_removed_by_max_train(tmp_path, monkeypatch):
+    for seed in range(4):  # whichever row the shuffle drops, the leak is found
+        for leaked in (0, 1):
+            rows = _prepared_rows()
+            rows[leaked]["original"] = "bí mật test"
+            install_fake_datasets(monkeypatch, FakeDataset(rows))
+            args = ["--output-dir", str(tmp_path / f"{seed}-{leaked}"), "--audit"]
+            assert prepare_data.main([*args, "--max-train", "1", "--seed", str(seed)]) == 1
+
+
+def test_prepare_data_allow_leakage_is_explicit_and_recorded(tmp_path, monkeypatch):
+    install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
+    args = ["--output-dir", str(tmp_path), "--audit", "--allow-leakage", "--max-train", "1"]
+    assert prepare_data.main(args) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    audit = manifest["data_leakage_audit"]
+    assert audit["status"] == "FAIL"
+    assert audit["audit_scope"] == "before_subset"
+    assert audit["split_sizes"] == {"train": 2, "dev": 1, "test": 1}
+    assert manifest["split_counts"]["train"]["after_subset"] == 1
+
+
+def test_prepare_data_allow_leakage_requires_audit(tmp_path):
+    with pytest.raises(SystemExit) as caught:
+        prepare_data.main(["--output-dir", str(tmp_path), "--allow-leakage"])
+    assert caught.value.code == 2
+
+
+def test_manifest_audit_from_files_records_its_scope(tmp_path):
+    for name in ("train", "dev", "test"):
+        (tmp_path / f"{name}.jsonl").write_text(
+            json.dumps({"original": f"{name} orig", "normalized": f"{name} n"}) + "\n",
+            encoding="utf-8",
+        )
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["data_leakage_audit"]["audit_scope"] == "split_files"
+    assert manifest["data_leakage_audit"]["split_sizes"] == {"train": 1, "dev": 1, "test": 1}

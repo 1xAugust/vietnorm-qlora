@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import sys
 import unicodedata
 from collections import defaultdict
@@ -17,6 +18,7 @@ from .evaluation import edit_distance
 
 DEFAULT_NEAR_THRESHOLD = 0.85
 REQUIRED_SPLITS = ("train", "dev", "test")
+HELD_OUT_SPLITS = ("dev", "test")
 SPLIT_PAIRS = (("train", "dev"), ("train", "test"), ("dev", "test"))
 
 
@@ -475,6 +477,26 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def check_prepared_splits(manifest: dict[str, Any], split_sha256: dict[str, Any]) -> None:
+    """Raise ValueError unless dev and test are the files prepare_data.py recorded.
+
+    Train is not bound, so that train subsets can be audited.
+    """
+    prepared = manifest.get("prepared_split_sha256")
+    for name in HELD_OUT_SPLITS:
+        expected = prepared.get(name) if isinstance(prepared, dict) else None
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise ValueError(
+                f"manifest has no valid prepared_split_sha256[{name!r}]; "
+                "run scripts/prepare_data.py again"
+            )
+        if split_sha256.get(name) != expected:
+            raise ValueError(
+                f"{name} does not match prepared_split_sha256[{name!r}]; "
+                "restore the prepared file or run scripts/prepare_data.py again"
+            )
+
+
 def manifest_audit_entry(
     report: dict[str, Any], audit_scope: str, split_sha256: dict[str, str]
 ) -> dict[str, Any]:
@@ -569,6 +591,13 @@ def execute_audit(
         name: sha256_file(path)
         for name, path in (("train", t_path), ("dev", d_path), ("test", s_path))
     }
+    if update_manifest and manifest_data is not None:
+        try:
+            check_prepared_splits(manifest_data, split_sha256)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
+
     splits = {
         "train": load_split_rows(t_path),
         "dev": load_split_rows(d_path),

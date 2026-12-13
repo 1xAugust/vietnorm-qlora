@@ -10,7 +10,7 @@ import pytest
 
 from scripts import audit_data, prepare_data
 from tests.test_prepare_data import FakeDataset, install_fake_datasets
-from vietnorm_qlora import cli
+from vietnorm_qlora import cli, training_gate
 from vietnorm_qlora.audit import (
     NearDuplicateConfig,
     _find_near_duplicate_pairs,
@@ -22,10 +22,11 @@ from vietnorm_qlora.audit import (
     canonicalize,
     load_split_rows,
     parse_jsonl_row,
-    validate_threshold,
     sha256_file,
+    validate_threshold,
 )
 from vietnorm_qlora.evaluation import edit_distance
+from vietnorm_qlora.prompt import SYSTEM_INSTRUCTION
 
 
 def _brute_force_oracle_internal(strings: list[str], threshold: float) -> int:
@@ -187,7 +188,7 @@ def test_parse_jsonl_row_formats(tmp_path):
     # SFT schema
     sft_row = {
         "prompt": [
-            {"role": "system", "content": "Instruction"},
+            {"role": "system", "content": SYSTEM_INSTRUCTION},
             {"role": "user", "content": "mik bt"},
         ],
         "completion": [{"role": "assistant", "content": "Mình biết."}],
@@ -437,7 +438,7 @@ def test_threshold_validation_in_cli_and_scripts(tmp_path):
 
     # prepare_data rejects invalid threshold
     with pytest.raises(SystemExit):
-        prepare_data.main(["--near-threshold", "0.0"])
+        prepare_data.main(["--source", "hf", "--near-threshold", "0.0"])
 
 
 def test_prepare_data_with_audit_flag(tmp_path, monkeypatch):
@@ -451,6 +452,7 @@ def test_prepare_data_with_audit_flag(tmp_path, monkeypatch):
 
     out_dir = tmp_path / "prep_audit"
     prepare_data.main([
+        "--source", "hf",
         "--output-dir", str(out_dir),
         "--audit",
         "--near-threshold", "0.85",
@@ -552,7 +554,7 @@ def _prepared_rows(train_original: str = "bí mật train") -> list[dict[str, st
 def test_prepare_data_audit_blocks_leakage_before_writing(tmp_path, monkeypatch, capsys):
     install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
     out_dir = tmp_path / "blocked"
-    assert prepare_data.main(["--output-dir", str(out_dir), "--audit"]) == 1
+    assert prepare_data.main(["--source", "hf", "--output-dir", str(out_dir), "--audit"]) == 1
     assert not out_dir.exists()
     captured = capsys.readouterr()
     assert "cross_split_exact_original=1" in captured.err
@@ -561,10 +563,10 @@ def test_prepare_data_audit_blocks_leakage_before_writing(tmp_path, monkeypatch,
 
 def test_prepare_data_blocked_audit_keeps_previous_output(tmp_path, monkeypatch, capsys):
     install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows()))
-    assert prepare_data.main(["--output-dir", str(tmp_path), "--audit"]) == 0
+    assert prepare_data.main(["--source", "hf", "--output-dir", str(tmp_path), "--audit"]) == 0
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
-    assert prepare_data.main(["--output-dir", str(tmp_path), "--audit"]) == 1
+    assert prepare_data.main(["--source", "hf", "--output-dir", str(tmp_path), "--audit"]) == 1
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
     assert "older run" in capsys.readouterr().err
 
@@ -575,13 +577,13 @@ def test_prepare_data_audit_covers_train_rows_removed_by_max_train(tmp_path, mon
             rows = _prepared_rows()
             rows[leaked]["original"] = "bí mật test"
             install_fake_datasets(monkeypatch, FakeDataset(rows))
-            args = ["--output-dir", str(tmp_path / f"{seed}-{leaked}"), "--audit"]
+            args = ["--source", "hf", "--output-dir", str(tmp_path / f"{seed}-{leaked}"), "--audit"]
             assert prepare_data.main([*args, "--max-train", "1", "--seed", str(seed)]) == 1
 
 
 def test_prepare_data_allow_leakage_is_explicit_and_recorded(tmp_path, monkeypatch):
     install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
-    args = ["--output-dir", str(tmp_path), "--audit", "--allow-leakage", "--max-train", "1"]
+    args = ["--source", "hf", "--output-dir", str(tmp_path), "--audit", "--allow-leakage", "--max-train", "1"]
     assert prepare_data.main(args) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     audit = manifest["data_leakage_audit"]
@@ -610,3 +612,159 @@ def test_manifest_audit_from_files_records_its_scope(tmp_path):
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["data_leakage_audit"]["audit_scope"] == "split_files"
     assert manifest["data_leakage_audit"]["split_sizes"] == {"train": 1, "dev": 1, "test": 1}
+
+
+def test_l4_policy_pass_with_warnings_only_for_dev_test_near_duplicates():
+    splits = {
+        "train": [{"original": "hoan toan tach biet voi dev test", "normalized": "t1"}],
+        "dev": [{"original": "mot cau kha dai trong dev 01", "normalized": "d1"}],
+        "test": [{"original": "mot cau kha dai trong dev 02", "normalized": "s1"}],
+    }
+    report = audit_splits(splits)
+    assert report["status"] == "PASS_WITH_WARNINGS"
+    assert report["audit_policy_version"] == "l4-v1"
+    assert report["has_leakage"] is False
+    assert report["has_warnings"] is True
+    assert len(report["warnings"]) == 1
+    assert report["cross_split_audit"]["dev-test"]["near_duplicate_original"] == 1
+
+    # dev-test exact_original still FAILS
+    splits["test"] = [{"original": "mot cau kha dai trong dev 01", "normalized": "s1"}]
+    assert audit_splits(splits)["status"] == "FAIL"
+
+    # train-dev near_duplicate still FAILS
+    splits = {
+        "train": [{"original": "mot cau kha dai trong dev 02", "normalized": "t1"}],
+        "dev": [{"original": "mot cau kha dai trong dev 01", "normalized": "d1"}],
+        "test": [{"original": "test hoan toan khac biet", "normalized": "s1"}],
+    }
+    assert audit_splits(splits)["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        # Hybrid schema: raw fields alongside SFT fields (known Finding F1 / C)
+        {
+            "original": "clean train",
+            "normalized": "clean train",
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "leaked test"},
+            ],
+            "completion": [{"role": "assistant", "content": "leaked target"}],
+        },
+        # Multi-turn prompt
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "reply"},
+                {"role": "user", "content": "second leaked"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Multi-turn completion
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [
+                {"role": "assistant", "content": "out1"},
+                {"role": "assistant", "content": "out2"},
+            ],
+        },
+        # Wrong system instruction
+        {
+            "prompt": [
+                {"role": "system", "content": "tampered instruction with leaked test"},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Missing system role
+        {
+            "prompt": [
+                {"role": "user", "content": "a"},
+                {"role": "user", "content": "b"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Extra message field
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in", "extra": "x"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Extra top-level field or alternative SFT column
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+            "messages": [{"role": "user", "content": "leaked"}],
+        },
+        {"original": "a", "normalized": "b", "text": "leaked"},
+        {"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]},
+    ],
+)
+def test_audit_rejects_hybrid_multiturn_and_nonstandard_sft_rows(tmp_path, capsys, bad_row):
+    with pytest.raises(ValueError):
+        parse_jsonl_row(bad_row)
+
+    (tmp_path / "train.jsonl").write_text(
+        json.dumps(bad_row, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    for name in ("dev", "test"):
+        (tmp_path / f"{name}.jsonl").write_text(
+            json.dumps(prepare_data.format_example({"original": f"{name} a", "normalized": f"{name} b"})) + "\n",
+            encoding="utf-8",
+        )
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(prepared_hashes(tmp_path)), encoding="utf-8"
+    )
+    assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 2
+    err = capsys.readouterr().err
+    assert "leaked" not in err
+    assert not (tmp_path / "audit_report.json").exists()
+    assert "data_leakage_audit" not in json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+
+
+def test_load_split_rows_rejects_mixed_raw_and_sft_rows(tmp_path):
+    path = tmp_path / "mixed.jsonl"
+    rows = [
+        {"original": "a", "normalized": "b"},
+        prepare_data.format_example({"original": "c", "normalized": "d"}),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="mixes"):
+        load_split_rows(path)
+
+
+def test_prepare_data_output_matches_strict_sft_audit_and_training_gate(tmp_path, monkeypatch):
+    rows = [
+        {"original": "mik ko bt", "normalized": "mình không biết", "type": "train"},
+        {"original": "hom nay di hoc", "normalized": "hôm nay đi học", "type": "dev"},
+        {"original": "ngay mai thi", "normalized": "ngày mai thi", "type": "test"},
+    ]
+    install_fake_datasets(monkeypatch, FakeDataset(rows))
+    assert prepare_data.main(["--source", "hf", "--output-dir", str(tmp_path), "--audit"]) == 0
+    assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 0
+    for split_name in ("train", "dev", "test"):
+        raw_sft = [
+            json.loads(line)
+            for line in (tmp_path / f"{split_name}.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        audited = load_split_rows(tmp_path / f"{split_name}.jsonl")
+        assert audited == [
+            {
+                "original": item["prompt"][1]["content"],
+                "normalized": item["completion"][0]["content"],
+            }
+            for item in raw_sft
+        ]
+    training_gate.check_training_data(tmp_path / "train.jsonl", tmp_path / "dev.jsonl")

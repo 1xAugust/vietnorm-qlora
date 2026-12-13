@@ -4,7 +4,7 @@ File này là nguồn duy nhất cho tiến độ và các hạng mục nghiên 
 
 - [x] Tạo cấu trúc public starter tối giản và README
 - [x] Bổ sung identity baseline chạy trên CPU và unit test cho các metric cơ bản
-- [x] Bổ sung script chuẩn bị split `train`/`dev`/`test` đã lọc của ViLexNorm
+- [x] Bổ sung script chuẩn bị split `train`/`dev`/`test` chính thức (`ngxtnhi/ViLexNorm`), lọc L4 và nested subsets `1k/3k/5k` (chưa chạy training GPU)
 - [ ] Xác minh QLoRA training end-to-end trên Colab T4 và cố định dependency versions
 - [ ] Tái lập untuned Qwen baseline trên held-out test
 - [ ] Training LoRA adapters với các nested subset 1k/3k/5k

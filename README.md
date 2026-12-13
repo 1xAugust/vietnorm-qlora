@@ -73,7 +73,7 @@ Pipeline audit kiểm tra deterministic:
 
 ## Huấn luyện QLoRA (GPU / thử nghiệm)
 
-Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp phát, trong một môi trường GPU tách biệt khỏi môi trường CPU dev (`envs/colab-t4-requirements.txt` / `envs/colab-t4.json`). Không chạy công thức này trên máy chỉ có CPU hoặc máy có 8 GB RAM. Trước khi tải model hay training, chạy kiểm tra preflight không tải weights:
+Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp phát, trong một môi trường GPU tách biệt khỏi môi trường CPU dev (`envs/colab-t4-requirements.txt` / `envs/colab-t4.json` — bộ cấu hình tham chiếu chưa kiểm chứng end-to-end trên Colab T4, chưa phải lockfile tuyệt đối). Trên Colab, giữ nguyên `torch` có sẵn nếu thỏa `>=2.5,<2.10` và có CUDA, ngược lại cài `torch==2.8.0`. Không chạy công thức này trên máy chỉ có CPU hoặc máy có 8 GB RAM. Trước khi tải model hay training, chạy kiểm tra preflight không tải weights:
 
 ```bash
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight

@@ -136,13 +136,20 @@ def _make_valid_modules(*, cuda_available: bool = True, legacy_trl: bool = False
 @pytest.fixture
 def audited_dir(tmp_path, monkeypatch):
     install_fake_datasets(monkeypatch, FakeDataset(ROWS))
-    assert prepare_data.main(["--audit", "--max-train", "1", "--output-dir", str(tmp_path)]) == 0
+    assert (
+        prepare_data.main(
+            ["--source", "hf", "--audit", "--max-train", "1", "--output-dir", str(tmp_path)]
+        )
+        == 0
+    )
     return tmp_path
 
 
 def test_colab_t4_reference_env_files_are_consistent_and_unverified():
     spec = json.loads((ROOT / "envs" / "colab-t4.json").read_text(encoding="utf-8"))
     assert spec["verified_on_colab_t4"] is False
+    assert spec["is_strict_transitive_lockfile"] is False
+    assert "preinstalled" in spec["colab_torch_policy"].lower()
     assert spec["base_model"]["identifier"] == "Qwen/Qwen2.5-1.5B-Instruct"
     assert len(spec["base_model"]["recommended_revision"]) == 40
     reqs = (ROOT / "envs" / "colab-t4-requirements.txt").read_text(encoding="utf-8")
@@ -225,7 +232,9 @@ def test_preflight_flags_truncation_risk_without_leaking_text(tmp_path, monkeypa
         {"original": "test câu ngắn", "normalized": "test câu ngắn", "type": "test"},
     ]
     install_fake_datasets(monkeypatch, FakeDataset(rows))
-    assert prepare_data.main(["--audit", "--output-dir", str(tmp_path)]) == 0
+    assert (
+        prepare_data.main(["--source", "hf", "--audit", "--output-dir", str(tmp_path)]) == 0
+    )
     fake_mods = _make_valid_modules(cuda_available=True)
     code, report = preflight.run_preflight(
         tmp_path / "train.jsonl",
@@ -234,6 +243,8 @@ def test_preflight_flags_truncation_risk_without_leaking_text(tmp_path, monkeypa
     )
     assert code == 0
     risk = report["truncation_risk"]
+    assert risk["method"] == "char_and_whitespace_heuristic_not_tokenizer"
+    assert "AutoTokenizer" in risk["note"]
     assert risk["at_risk_total"] == 1
     assert risk["warnings"]
     assert secret_word not in json.dumps(report, ensure_ascii=False)
@@ -278,3 +289,59 @@ def test_model_revision_is_forwarded_without_changing_defaults(audited_dir, monk
     assert captured["sft_cfg"]["max_length"] == 512
     assert captured["sft_cfg"]["completion_only_loss"] is True
     assert captured["lora_cfg"]["r"] == 16
+
+
+def test_preflight_accepts_l4_v1_pass_with_warnings_and_refuses_tampered_gate(
+    tmp_path, monkeypatch
+):
+    rows = [
+        {"original": "câu huấn luyện riêng biệt", "normalized": "đích train", "type": "train"},
+        {"original": "một câu khá dài trong dev 01", "normalized": "đích dev", "type": "dev"},
+        {"original": "một câu khá dài trong dev 02", "normalized": "đích test", "type": "test"},
+    ]
+    install_fake_datasets(monkeypatch, FakeDataset(rows))
+    assert prepare_data.main(["--source", "hf", "--audit", "--output-dir", str(tmp_path)]) == 0
+    fake_mods = _make_valid_modules(cuda_available=True)
+    code, report = preflight.run_preflight(
+        tmp_path / "train.jsonl",
+        tmp_path / "dev.jsonl",
+        import_fn=lambda name: fake_mods[name],
+    )
+    assert code == 0
+    assert report["data_gate"] == "PASS"
+    assert report["audit_policy_version"] == "l4-v1"
+    assert report["data_audit_status"] == "PASS_WITH_WARNINGS"
+
+    # Tampered policy must fail gate before importing any heavy module
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    manifest["data_leakage_audit"]["audit_policy_version"] = "l4-v0"
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    result, attempts = run_without_heavy_modules(train_args(tmp_path, "--preflight"))
+    assert result == 2
+    assert attempts == []
+
+
+def test_preflight_checks_runtime_package_versions_against_reference(audited_dir):
+    # Compatible Colab preinstalled torch (within [2.5.0, 2.10.0) but != 2.8.0) warns, stays READY
+    mods_warn = _make_valid_modules(cuda_available=True)
+    mods_warn["torch"].__version__ = "2.6.0+cu124"
+    code_warn, rep_warn = preflight.run_preflight(
+        audited_dir / "train.jsonl",
+        audited_dir / "dev.jsonl",
+        import_fn=lambda name: mods_warn[name],
+    )
+    assert code_warn == 0
+    assert rep_warn["packages"]["torch"] == "2.6.0+cu124"
+    assert any("torch==2.6.0+cu124" in w for w in rep_warn["version_warnings"])
+    assert rep_warn["version_errors"] == []
+
+    # Out-of-range version (e.g. transformers 5.0.0) fails cleanly with version_errors
+    mods_bad = _make_valid_modules(cuda_available=True)
+    mods_bad["transformers"].__version__ = "5.0.0"
+    code_bad, rep_bad = preflight.run_preflight(
+        audited_dir / "train.jsonl",
+        audited_dir / "dev.jsonl",
+        import_fn=lambda name: mods_bad[name],
+    )
+    assert code_bad == 2
+    assert any("transformers==5.0.0" in e for e in rep_bad["version_errors"])

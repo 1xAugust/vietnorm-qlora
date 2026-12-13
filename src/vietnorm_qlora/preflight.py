@@ -4,12 +4,41 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import platform
+import re
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .training_gate import TrainingDataError, check_training_data
+
+REFERENCE_ENV_PATH = Path(__file__).resolve().parents[2] / "envs" / "colab-t4.json"
+
+REFERENCE_PACKAGES = {
+    "torch": "2.8.0",
+    "transformers": "4.57.6",
+    "trl": "0.29.1",
+    "peft": "0.18.1",
+    "accelerate": "1.10.1",
+    "bitsandbytes": "0.49.2",
+    "datasets": "4.8.5",
+    "sentencepiece": "0.2.1",
+}
+
+COMPATIBLE_VERSION_RANGES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
+    "torch": ((2, 5, 0), (2, 10, 0)),
+    "transformers": ((4, 50, 0), (5, 0, 0)),
+    "trl": ((0, 20, 0), (0, 30, 0)),
+    "peft": ((0, 15, 0), (0, 20, 0)),
+    "accelerate": ((1, 6, 0), (1, 12, 0)),
+    "bitsandbytes": ((0, 45, 0), (0, 50, 0)),
+    "datasets": ((3, 0, 0), (5, 0, 0)),
+    "sentencepiece": ((0, 2, 0), (0, 3, 0)),
+}
+
+_VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
 
 TRAIN_PACKAGES = (
     "torch",
@@ -134,6 +163,64 @@ def _extract_texts(row: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
+def _parse_version_tuple(version_str: str) -> tuple[int, int, int] | None:
+    match = _VERSION_RE.match(version_str.strip())
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+
+
+def _load_reference_packages() -> dict[str, str]:
+    if REFERENCE_ENV_PATH.is_file():
+        try:
+            data = json.loads(REFERENCE_ENV_PATH.read_text(encoding="utf-8"))
+            pkgs = data.get("packages")
+            if isinstance(pkgs, dict) and all(
+                isinstance(k, str) and isinstance(v, str) for k, v in pkgs.items()
+            ):
+                return dict(pkgs)
+        except (OSError, ValueError):
+            pass
+    return dict(REFERENCE_PACKAGES)
+
+
+def check_package_versions(
+    versions: dict[str, str],
+    reference_packages: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    """Compare installed runtime versions against compatible bounds and pinned reference."""
+    warnings: list[str] = []
+    errors: list[str] = []
+    for pkg in TRAIN_PACKAGES:
+        actual = versions.get(pkg)
+        if not actual:
+            continue
+        parsed = _parse_version_tuple(actual)
+        bounds = COMPATIBLE_VERSION_RANGES.get(pkg)
+        pinned = reference_packages.get(pkg)
+        if parsed is None:
+            warnings.append(f"{pkg} version {actual!r} could not be parsed cleanly.")
+            continue
+        if bounds is not None:
+            min_v, max_v = bounds
+            if not (min_v <= parsed < max_v):
+                min_s = ".".join(map(str, min_v))
+                max_s = ".".join(map(str, max_v))
+                errors.append(
+                    f"{pkg}=={actual} is outside compatible range >={min_s},<{max_s} "
+                    f"(reference: {pinned})"
+                )
+                continue
+        if pinned is not None:
+            pinned_tuple = _parse_version_tuple(pinned)
+            if pinned_tuple is not None and parsed != pinned_tuple:
+                warnings.append(
+                    f"{pkg}=={actual} is within compatible range but differs from "
+                    f"reference pin {pinned}"
+                )
+    return warnings, errors
+
+
 def inspect_sequence_truncation_risk(
     train_path: Path,
     validation_path: Path,
@@ -141,13 +228,18 @@ def inspect_sequence_truncation_risk(
     max_length: int = 512,
     completion_only_loss: bool = True,
 ) -> dict[str, Any]:
-    """Estimate truncation risk using local JSONL lengths without loading a tokenizer."""
+    """Estimate truncation risk via char/word heuristics (not an actual tokenizer run)."""
     stats: dict[str, Any] = {
+        "method": "char_and_whitespace_heuristic_not_tokenizer",
         "max_length": max_length,
         "completion_only_loss": completion_only_loss,
         "splits": {},
         "at_risk_total": 0,
         "warnings": [],
+        "note": (
+            "Char/whitespace heuristic only; verify exact tokenized sequence and completion "
+            "lengths with the actual Qwen AutoTokenizer before training."
+        ),
     }
     # Conservative token heuristic for Vietnamese subwords (~2.2 chars/token + chat overhead)
     char_threshold = max(64, int(max_length * 2.0))
@@ -204,21 +296,40 @@ def run_preflight(
     import_fn: Callable[[str], Any] = importlib.import_module,
 ) -> tuple[int, dict[str, Any]]:
     """Run offline environment, API, data-gate, CUDA and disk checks."""
+    reference_packages = _load_reference_packages()
+    py_ver = platform.python_version()
+    py_tuple = sys.version_info[:3]
+    version_warnings: list[str] = []
+    version_errors: list[str] = []
+    if py_tuple < (3, 10):
+        version_errors.append(f"Python {py_ver} is below required >=3.10")
+    elif py_tuple >= (3, 13):
+        version_warnings.append(
+            f"Python {py_ver} is outside Colab T4 reference range >=3.10,<3.13"
+        )
+
     report: dict[str, Any] = {
         "status": "FAIL",
         "verified_on_colab_t4": False,
+        "python_version": py_ver,
+        "reference_env_file": "envs/colab-t4.json",
+        "reference_packages": reference_packages,
         "model_id": model_id,
         "model_revision": model_revision,
         "data_gate": "pending",
+        "audit_policy_version": None,
+        "data_audit_status": None,
         "truncation_risk": None,
         "packages": {},
         "missing_packages": [],
+        "version_warnings": version_warnings,
+        "version_errors": version_errors,
         "api_errors": [],
         "cuda_available": False,
         "gpu_name": None,
         "gpu_vram_gb": None,
         "disk_free_gb": None,
-        "errors": [],
+        "errors": list(version_errors),
     }
 
     try:
@@ -228,6 +339,14 @@ def run_preflight(
         report["data_gate"] = "FAIL"
         report["errors"].append(f"Data gate refused: {e}")
         return 2, report
+
+    resolved_manifest = manifest_path or (train_path.parent / "manifest.json")
+    if resolved_manifest.is_file():
+        manifest_obj = json.loads(resolved_manifest.read_text(encoding="utf-8"))
+        audit_obj = manifest_obj.get("data_leakage_audit", {})
+        if isinstance(audit_obj, dict):
+            report["audit_policy_version"] = audit_obj.get("audit_policy_version")
+            report["data_audit_status"] = audit_obj.get("status")
 
     report["truncation_risk"] = inspect_sequence_truncation_risk(
         train_path,
@@ -255,6 +374,13 @@ def run_preflight(
             report["packages"][pkg] = getattr(mod, "__version__", "unknown")
         except ImportError:
             report["missing_packages"].append(pkg)
+
+    pkg_warnings, pkg_errors = check_package_versions(
+        report["packages"], reference_packages
+    )
+    report["version_warnings"].extend(pkg_warnings)
+    report["version_errors"].extend(pkg_errors)
+    report["errors"].extend(pkg_errors)
 
     if report["missing_packages"]:
         report["errors"].append(

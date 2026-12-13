@@ -1,3 +1,4 @@
+import hashlib
 import json
 import types
 
@@ -93,6 +94,10 @@ def test_manifest_is_stable_and_records_provenance_without_row_text(tmp_path, mo
         "fingerprint": "fake-fingerprint",
         "input_schema": ["original", "normalized", "type"],
         "max_train": 2,
+        "prepared_split_sha256": {
+            name: hashlib.sha256((first_output / f"{name}.jsonl").read_bytes()).hexdigest()
+            for name in ("dev", "test")
+        },
         "requested_revision": "requested-commit",
         "resolved_revision": "resolved-commit",
         "seed": 7,

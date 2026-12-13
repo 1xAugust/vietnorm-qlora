@@ -31,7 +31,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--near-threshold",
         type=float,
         default=DEFAULT_NEAR_THRESHOLD,
-        help=f"Similarity threshold for near-duplicates (default: {DEFAULT_NEAR_THRESHOLD})",
+        help=f"Similarity threshold for near-duplicates (default: {DEFAULT_NEAR_THRESHOLD}); "
+        "training accepts at most 0.85",
     )
     parser.add_argument(
         "--output-report",
@@ -41,7 +42,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--update-manifest",
         action="store_true",
-        help="Update manifest.json with data leakage audit metadata and config",
+        help="Record the audit in manifest.json; dev and test must be the prepared files",
     )
     parser.add_argument(
         "--allow-leakage",

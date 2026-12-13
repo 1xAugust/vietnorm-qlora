@@ -58,13 +58,14 @@ def main(argv: list[str] | None = None) -> None:
         "--near-threshold",
         type=float,
         default=DEFAULT_NEAR_THRESHOLD,
-        help=f"Similarity threshold for near-duplicates (default: {DEFAULT_NEAR_THRESHOLD})",
+        help=f"Similarity threshold for near-duplicates (default: {DEFAULT_NEAR_THRESHOLD}); "
+        "training accepts at most 0.85",
     )
     p_audit.add_argument("--output-report", type=Path, help="Path to save JSON audit report")
     p_audit.add_argument(
         "--update-manifest",
         action="store_true",
-        help="Update manifest.json with data leakage audit findings",
+        help="Record the audit in manifest.json; dev and test must be the prepared files",
     )
     p_audit.add_argument(
         "--allow-leakage",

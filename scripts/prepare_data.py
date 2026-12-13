@@ -62,7 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--near-threshold",
         type=float,
         default=0.85,
-        help="Similarity threshold for Vietnamese near-duplicates (default: 0.85)",
+        help="Similarity threshold for Vietnamese near-duplicates (default: 0.85); "
+        "training accepts at most 0.85",
     )
     args = p.parse_args(argv)
 
@@ -73,6 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.error("--allow-leakage requires --audit")
 
     from vietnorm_qlora.audit import (
+        HELD_OUT_SPLITS,
         NearDuplicateConfig,
         audit_splits,
         manifest_audit_entry,
@@ -152,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f.write(json.dumps(format_example(row), ensure_ascii=False) + "\n")
         print(f"{name}: {len(rows)} -> {path}")
 
+    split_sha256 = {name: sha256_file(args.output_dir / f"{name}.jsonl") for name in SPLIT_NAMES}
     manifest = {
         "dataset_identifier": args.dataset,
         "requested_revision": args.revision,
@@ -162,11 +165,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "input_schema": list(all_rows.column_names),
         "unique_type_values": sorted(unique_type_values),
         "split_counts": split_counts,
+        "prepared_split_sha256": {name: split_sha256[name] for name in HELD_OUT_SPLITS},
     }
     if report is not None:
-        split_sha256 = {
-            name: sha256_file(args.output_dir / f"{name}.jsonl") for name in SPLIT_NAMES
-        }
         manifest["data_leakage_audit"] = manifest_audit_entry(
             report, "before_subset", split_sha256
         )

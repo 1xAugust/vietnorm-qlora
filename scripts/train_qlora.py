@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
 import sys
 import time
 from collections.abc import Sequence
@@ -25,6 +26,34 @@ from vietnorm_qlora.run_manifest import (
     write_exclusive_json,
 )
 from vietnorm_qlora.training_gate import TrainingDataError, check_training_data
+
+
+def _as_finite_float(val: object) -> tuple[float | None, bool]:
+    """Return (float_val, True) if finite int/float; (None, False) if invalid or NaN/Inf; (None, True) if None."""
+    if val is None:
+        return None, True
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None, False
+    fval = float(val)
+    if not math.isfinite(fval):
+        return None, False
+    return fval, True
+
+
+def _log_history_losses_finite(trainer: object) -> bool:
+    """Inspect trainer.state.log_history so filtered/intermediate NaN/Inf losses are caught."""
+    history = getattr(getattr(trainer, "state", None), "log_history", None)
+    if not isinstance(history, list):
+        return True
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        for key in ("loss", "train_loss", "eval_loss"):
+            if key in entry:
+                _, ok = _as_finite_float(entry[key])
+                if not ok:
+                    return False
+    return True
 
 
 def _max_opt(a: int | None, b: int | None) -> int | None:
@@ -53,6 +82,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p.add_argument("--epochs", type=float, default=2)
     p.add_argument(
+        "--max-steps",
+        type=int,
+        default=-1,
+        help="Optional optimizer step limit for smoke tests (-1 disables and preserves epoch defaults)",
+    )
+    p.add_argument(
         "--preflight",
         action="store_true",
         help="Run offline data-gate, package/API, CUDA and disk checks without downloading model",
@@ -63,6 +98,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Optional new JSON file path to persist sanitized --preflight results (never overwrites)",
     )
     args = p.parse_args(argv)
+    if args.max_steps != -1 and args.max_steps < 1:
+        p.error("--max-steps must be -1 (disabled) or a positive integer >= 1")
 
     train_path, validation_path = Path(args.train), Path(args.validation)
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
@@ -117,7 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Refusing to overwrite or reuse run directory: {e}", file=sys.stderr)
         return 2
 
-    hyperparameters = {
+    hyperparameters: dict[str, object] = {
         "num_train_epochs": args.epochs,
         "per_device_train_batch_size": 1,
         "per_device_eval_batch_size": 1,
@@ -131,9 +168,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "save_strategy": "epoch",
         "eval_strategy": "epoch",
         "logging_steps": 10,
+        "max_steps": args.max_steps,
         "report_to": "none",
         "seed": 42,
     }
+    if args.max_steps > 0:
+        # Disable HF nan/inf filtering in smoke mode so non-finite step losses cannot be masked.
+        hyperparameters["logging_nan_inf_filter"] = False
     quant_meta = {
         "load_in_4bit": True,
         "bnb_4bit_quant_type": "nf4",
@@ -163,6 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         quantization_config=quant_meta,
         lora_config=lora_meta,
         environment={"packages": {}, "cuda_available": False, "gpu_name": None, "gpu_vram_gb": None},
+        smoke_run=args.max_steps > 0,
     )
 
     torch_mod = None
@@ -246,10 +288,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
 
+        sft_kwargs = dict(hyperparameters)
+        if args.max_steps == -1:
+            sft_kwargs.pop("max_steps", None)
+            sft_kwargs.pop("logging_nan_inf_filter", None)
         lora = LoraConfig(**lora_meta)
         train_cfg = SFTConfig(
             output_dir=str(run_dir),
-            **hyperparameters,
+            **sft_kwargs,
         )
         trainer = SFTTrainer(
             model=model,
@@ -274,11 +320,68 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         tracker.stage = "training"
         t_train_0 = time.monotonic()
-        trainer.train()
+        train_result = trainer.train()
         tracker.set_stage_timing("train_seconds", time.monotonic() - t_train_0)
         train_alloc_peak, train_res_peak = read_cuda_peak_pair(torch)
         run_alloc_peak = _max_opt(run_alloc_peak, train_alloc_peak)
         run_res_peak = _max_opt(run_res_peak, train_res_peak)
+
+        raw_steps = getattr(train_result, "global_step", None)
+        if raw_steps is None:
+            raw_steps = getattr(getattr(trainer, "state", None), "global_step", None)
+        actual_steps = (
+            raw_steps
+            if isinstance(raw_steps, int) and not isinstance(raw_steps, bool)
+            else None
+        )
+        raw_train_loss = getattr(train_result, "training_loss", None)
+        if raw_train_loss is None and isinstance(getattr(train_result, "metrics", None), dict):
+            raw_train_loss = train_result.metrics.get("train_loss")
+
+        raw_eval_loss: object = None
+        if args.max_steps > 0:
+            if not callable(getattr(trainer, "evaluate", None)):
+                raise RuntimeError("Smoke run with --max-steps requires trainer.evaluate() on dev.")
+            tracker.stage = "evaluation"
+            t_eval_0 = time.monotonic()
+            eval_metrics = trainer.evaluate()
+            tracker.set_stage_timing("eval_seconds", time.monotonic() - t_eval_0)
+            if isinstance(eval_metrics, dict) and "eval_loss" in eval_metrics:
+                raw_eval_loss = eval_metrics["eval_loss"]
+
+        train_loss_f, train_loss_ok = _as_finite_float(raw_train_loss)
+        eval_loss_f, eval_loss_ok = _as_finite_float(raw_eval_loss)
+        history_ok = _log_history_losses_finite(trainer)
+
+        if args.max_steps > 0:
+            losses_finite: bool | None = (
+                train_loss_ok
+                and eval_loss_ok
+                and history_ok
+                and train_loss_f is not None
+                and eval_loss_f is not None
+            )
+        else:
+            seen_any = train_loss_f is not None or not train_loss_ok or not history_ok
+            losses_finite = (train_loss_ok and history_ok) if seen_any else None
+
+        tracker.set_training_metrics(
+            actual_steps=actual_steps,
+            train_loss=train_loss_f,
+            eval_loss=eval_loss_f,
+            losses_finite=losses_finite,
+        )
+        if args.max_steps > 0:
+            if actual_steps != args.max_steps:
+                raise RuntimeError(
+                    f"Smoke run expected actual_steps={args.max_steps}, got {raw_steps!r}."
+                )
+            if not losses_finite:
+                raise RuntimeError(
+                    "Smoke run requires finite numeric train_loss, eval_loss, and log_history losses."
+                )
+        elif losses_finite is False:
+            raise RuntimeError("Non-finite loss (NaN or Inf) detected during training.")
 
         tracker.stage = "save_artifacts"
         tracker.update_model_and_params(

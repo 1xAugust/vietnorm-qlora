@@ -5,6 +5,7 @@ import argparse
 import importlib
 import json
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -12,15 +13,23 @@ from vietnorm_qlora.preflight import TRAIN_PACKAGES, run_preflight
 from vietnorm_qlora.run_manifest import (
     RunManifestTracker,
     allocate_run_dir,
+    build_memory_summary,
     collect_cuda_device_info,
-    collect_cuda_peak_memory,
     collect_data_provenance,
     collect_package_versions,
     collect_parameter_counts,
+    read_cuda_peak_pair,
     reset_cuda_peak_memory,
     resolve_hf_revision,
+    sanitize_cli_argv,
+    write_exclusive_json,
 )
 from vietnorm_qlora.training_gate import TrainingDataError, check_training_data
+
+
+def _max_opt(a: int | None, b: int | None) -> int | None:
+    vals = [v for v in (a, b) if v is not None]
+    return max(vals) if vals else None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -40,7 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--out", default="outputs/qwen15b-qlora")
     p.add_argument(
         "--run-id",
-        help="Optional unique run identifier (creates a dedicated subdirectory under --out)",
+        help="Optional unique run identifier (exclusively creates a subdirectory under --out)",
     )
     p.add_argument("--epochs", type=float, default=2)
     p.add_argument(
@@ -48,9 +57,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Run offline data-gate, package/API, CUDA and disk checks without downloading model",
     )
+    p.add_argument(
+        "--preflight-out",
+        type=Path,
+        help="Optional new JSON file path to persist sanitized --preflight results (never overwrites)",
+    )
     args = p.parse_args(argv)
 
     train_path, validation_path = Path(args.train), Path(args.validation)
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+
     if args.preflight:
         code, report = run_preflight(
             train_path,
@@ -60,6 +76,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             model_id=args.model,
             model_revision=args.model_revision,
         )
+        if args.preflight_out is not None:
+            report_to_save = {
+                **report,
+                "command_sanitized": sanitize_cli_argv(raw_argv),
+            }
+            try:
+                write_exclusive_json(args.preflight_out, report_to_save)
+            except (FileExistsError, OSError) as exc:
+                print(f"Refusing to write --preflight-out: {exc}", file=sys.stderr)
+                return 2
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if code != 0:
             for err in report["errors"]:
@@ -72,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         return code
 
-    # Must stay before the GPU imports: unaudited data never reaches model loading.
+    # Must stay before the GPU imports: unaudited data never reaches model loading or output dirs.
     try:
         check_training_data(train_path, validation_path, args.manifest)
     except TrainingDataError as e:
@@ -84,26 +110,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
 
-    import torch
-    from datasets import load_dataset
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-    from peft import LoraConfig
-    from trl import SFTConfig, SFTTrainer
-
     resolved_manifest_path = args.manifest or (train_path.parent / "manifest.json")
     try:
         run_id, run_dir = allocate_run_dir(Path(args.out), args.run_id)
     except (FileExistsError, ValueError) as e:
         print(f"Refusing to overwrite or reuse run directory: {e}", file=sys.stderr)
         return 2
-
-    loaded_modules = {"torch": torch, "datasets": sys.modules.get("datasets"), "peft": sys.modules.get("peft"), "trl": sys.modules.get("trl"), "transformers": sys.modules.get("transformers")}
-    for pkg in TRAIN_PACKAGES:
-        if loaded_modules.get(pkg) is None:
-            try:
-                loaded_modules[pkg] = importlib.import_module(pkg)
-            except ImportError:
-                pass
 
     hyperparameters = {
         "num_train_epochs": args.epochs,
@@ -140,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=run_id,
         run_dir=run_dir,
         repo_root=Path(__file__).resolve().parents[1],
-        command_argv=list(argv) if argv is not None else sys.argv[1:],
+        command_argv=raw_argv,
         model_id=args.model,
         model_revision=args.model_revision,
         data_provenance=collect_data_provenance(
@@ -150,16 +162,64 @@ def main(argv: Sequence[str] | None = None) -> int:
         hyperparameters=hyperparameters,
         quantization_config=quant_meta,
         lora_config=lora_meta,
-        environment={
-            "packages": collect_package_versions(loaded_modules),
-            **collect_cuda_device_info(torch),
-        },
+        environment={"packages": {}, "cuda_available": False, "gpu_name": None, "gpu_vram_gb": None},
     )
 
+    torch_mod = None
+    run_alloc_peak: int | None = None
+    run_res_peak: int | None = None
+    train_alloc_peak: int | None = None
+    train_res_peak: int | None = None
+
+    def _current_memory() -> dict[str, int | float | None]:
+        nonlocal run_alloc_peak, run_res_peak
+        if torch_mod is not None:
+            cur_a, cur_r = read_cuda_peak_pair(torch_mod)
+            run_alloc_peak = _max_opt(run_alloc_peak, cur_a)
+            run_res_peak = _max_opt(run_res_peak, cur_r)
+        return build_memory_summary(
+            run_alloc_bytes=run_alloc_peak,
+            run_res_bytes=run_res_peak,
+            train_alloc_bytes=train_alloc_peak,
+            train_res_bytes=train_res_peak,
+        )
+
     try:
+        tracker.stage = "gpu_imports"
+        import torch
+        from datasets import load_dataset
+        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+        from peft import LoraConfig
+        from trl import SFTConfig, SFTTrainer
+
+        torch_mod = torch
+        loaded_modules: dict[str, object] = {
+            "torch": torch,
+            "datasets": load_dataset.__module__.split(".")[0] and sys.modules.get("datasets"),
+            "peft": sys.modules.get("peft"),
+            "trl": sys.modules.get("trl"),
+            "transformers": sys.modules.get("transformers"),
+        }
+        for pkg in TRAIN_PACKAGES:
+            if loaded_modules.get(pkg) is None:
+                try:
+                    loaded_modules[pkg] = importlib.import_module(pkg)
+                except ImportError:
+                    pass
+        tracker.update_environment(
+            {
+                "packages": collect_package_versions(loaded_modules),
+                **collect_cuda_device_info(torch),
+            }
+        )
+
+        tracker.stage = "cuda_check"
         if not torch.cuda.is_available():
             raise RuntimeError("A CUDA GPU is required for this 4-bit training recipe")
 
+        reset_cuda_peak_memory(torch)
+
+        tracker.stage = "dataset_load"
         # Absolute paths, so the loader cannot read them as URLs.
         dataset = load_dataset(
             "json",
@@ -168,6 +228,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "validation": str(validation_path.absolute()),
             },
         )
+
+        tracker.stage = "model_load"
+        t_load_0 = time.monotonic()
         cfg = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
@@ -196,27 +259,43 @@ def main(argv: Sequence[str] | None = None) -> int:
             processing_class=tokenizer,
             peft_config=lora,
         )
+        tracker.set_stage_timing("model_load_seconds", time.monotonic() - t_load_0)
         tracked_model = getattr(trainer, "model", model)
         tracker.update_model_and_params(
             resolved_model_revision=resolve_hf_revision(model, args.model_revision),
             tokenizer_revision=resolve_hf_revision(tokenizer, args.model_revision),
             parameter_counts=collect_parameter_counts(tracked_model),
         )
+
+        pre_a, pre_r = read_cuda_peak_pair(torch)
+        run_alloc_peak = _max_opt(run_alloc_peak, pre_a)
+        run_res_peak = _max_opt(run_res_peak, pre_r)
         reset_cuda_peak_memory(torch)
+
+        tracker.stage = "training"
+        t_train_0 = time.monotonic()
         trainer.train()
+        tracker.set_stage_timing("train_seconds", time.monotonic() - t_train_0)
+        train_alloc_peak, train_res_peak = read_cuda_peak_pair(torch)
+        run_alloc_peak = _max_opt(run_alloc_peak, train_alloc_peak)
+        run_res_peak = _max_opt(run_res_peak, train_res_peak)
+
+        tracker.stage = "save_artifacts"
         tracker.update_model_and_params(
             resolved_model_revision=tracker.payload["model"]["resolved_model_revision"],
             tokenizer_revision=tracker.payload["model"]["tokenizer_revision"],
             parameter_counts=collect_parameter_counts(getattr(trainer, "model", tracked_model)),
         )
+        t_save_0 = time.monotonic()
         trainer.save_model(str(run_dir))
         tokenizer.save_pretrained(str(run_dir))
-        tracker.finalize(status="success", memory=collect_cuda_peak_memory(torch))
+        tracker.set_stage_timing("save_seconds", time.monotonic() - t_save_0)
+        tracker.finalize(status="success", memory=_current_memory())
     except KeyboardInterrupt as exc:
-        tracker.finalize(status="interrupted", memory=collect_cuda_peak_memory(torch), error=exc)
+        tracker.finalize(status="interrupted", memory=_current_memory(), error=exc)
         raise
     except Exception as exc:
-        tracker.finalize(status="failed", memory=collect_cuda_peak_memory(torch), error=exc)
+        tracker.finalize(status="failed", memory=_current_memory(), error=exc)
         raise
 
     print("Saved adapter and run_manifest.json to", run_dir)

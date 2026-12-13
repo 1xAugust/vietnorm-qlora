@@ -76,11 +76,11 @@ Pipeline audit kiểm tra deterministic:
 Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp phát, trong một môi trường GPU tách biệt khỏi môi trường CPU dev (`envs/colab-t4-requirements.txt` / `envs/colab-t4.json` — bộ cấu hình tham chiếu chưa kiểm chứng end-to-end trên Colab T4, chưa phải lockfile tuyệt đối). Trên Colab, giữ nguyên `torch` có sẵn nếu thỏa `>=2.5,<2.10` và có CUDA, ngược lại cài `torch==2.8.0`. Không chạy công thức này trên máy chỉ có CPU hoặc máy có 8 GB RAM. Trước khi tải model hay training, chạy kiểm tra preflight không tải weights:
 
 ```bash
-python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight
+python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight --preflight-out outputs/preflight_report.json
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --model-revision 989aa7980e4cf806f80c7fef2b1adb7bc71aa306 --out outputs/qwen15b-qlora --run-id smoke-01
 ```
 
-Mỗi run ghi đầu ra vào một thư mục riêng (`<out>/<run_id>/`) kèm `run_manifest.json` (ghi commit SHA, cấu hình, SHA-256 manifest/split, package versions, GPU/VRAM, số tham số trainable, wall time, checksum artifact và trạng thái `running`/`success`/`failed`/`interrupted`). Script từ chối ghi đè thư mục run đã có dữ liệu và khử token/secrets khỏi manifest. Không commit checkpoint, adapter hoặc predictions chứa corpus hạn chế lên Git.
+Mỗi run cấp phát độc quyền một thư mục riêng (`<out>/<run_id>/`) kèm `run_manifest.json` (ghi commit SHA, cấu hình, SHA-256 manifest/split, package versions, GPU/VRAM theo từng phạm vi toàn run vs quá trình training, tham số logic qua `get_nb_trainable_parameters` tách biệt với kích thước lưu trữ 4-bit, `total_run_seconds`/`model_load_seconds`/`train_seconds`/`save_seconds`, checksum artifact và trạng thái `running`/`success`/`failed`/`interrupted`). Flag `--preflight-out` lưu tách biệt báo cáo preflight (kể cả khi FAIL) mà không ghi đè hay tạo checkpoint khi data gate từ chối. Script từ chối symlink/ghi đè thư mục run đã có dữ liệu và không lưu raw dataset text hay token/secrets vào manifest. Không commit checkpoint, adapter hoặc predictions chứa corpus hạn chế lên Git.
 
 Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` hoặc `PASS_WITH_WARNINGS` khớp chính sách `l4-v1` và SHA-256 của file train và dev, với dev/test đúng bản do `prepare_data.py` ghi và threshold near-duplicate không quá `0.85`. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
 

@@ -10,6 +10,7 @@ import secrets
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ from .preflight import TRAIN_PACKAGES
 RUN_MANIFEST_SCHEMA_VERSION = 1
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _EXISTING_RUN_MARKERS = ("run_manifest.json", "adapter_config.json")
+_SENSITIVE_CLI_FLAGS = frozenset(
+    {"--token", "--hf-token", "--api-key", "--password", "--secret", "--auth"}
+)
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"hf_[A-Za-z0-9]{10,}"), "[REDACTED_HF_TOKEN]"),
@@ -27,7 +31,9 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:sk-|AIza)[A-Za-z0-9_\-]{10,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"(?i)\b(bearer)\s+([^\s'\",;]+)"), r"\1 [REDACTED]"),
     (
-        re.compile(r"(?i)\b(authorization|token|api[_-]?key|password|secret)\b(\s*[:=]\s*)['\"]?([^\s'\",;]+)"),
+        re.compile(
+            r"(?i)\b(authorization|token|api[_-]?key|password|secret)\b(\s*[:=]\s*)['\"]?([^\s'\",;]+)"
+        ),
         r"\1\2[REDACTED]",
     ),
     (re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
@@ -43,8 +49,8 @@ def generate_run_id() -> str:
     return f"{stamp}-{secrets.token_hex(4)}"
 
 
-def sanitize_text(text: str, *, max_length: int = 1000) -> str:
-    """Redact credentials/tokens and truncate overly long error messages."""
+def sanitize_text(text: str, *, max_length: int = 500) -> str:
+    """Redact credentials/tokens and truncate overly long strings."""
     cleaned = text
     for pattern, replacement in _SECRET_PATTERNS:
         cleaned = pattern.sub(replacement, cleaned)
@@ -54,10 +60,67 @@ def sanitize_text(text: str, *, max_length: int = 1000) -> str:
     return cleaned
 
 
-def sanitize_error(exc: BaseException) -> dict[str, str]:
+def sanitize_cli_argv(argv: Sequence[str]) -> str:
+    """Sanitize CLI arguments so credentials/tokens are never echoed into manifests."""
+    sanitized: list[str] = []
+    redact_next = False
+    for raw_arg in argv:
+        arg = str(raw_arg)
+        if redact_next:
+            sanitized.append("[REDACTED]")
+            redact_next = False
+            continue
+        lowered = arg.lower()
+        if lowered in _SENSITIVE_CLI_FLAGS:
+            sanitized.append(arg)
+            redact_next = True
+            continue
+        if "=" in arg:
+            flag, _, _ = arg.partition("=")
+            if any(
+                key in flag.lower()
+                for key in ("token", "secret", "password", "api-key", "api_key", "auth")
+            ):
+                sanitized.append(f"{flag}=[REDACTED]")
+                continue
+        sanitized.append(sanitize_text(arg, max_length=256))
+    return " ".join(sanitized)
+
+
+def sanitize_error(exc: BaseException, *, stage: str = "unknown") -> dict[str, Any]:
+    """Produce a controlled diagnostic error object without echoing raw dataset text or secrets."""
+    raw = str(exc)
+    exc_type = type(exc).__name__
+    err_no = getattr(exc, "errno", None)
+    cuda_oom = "out of memory" in raw.lower() or exc_type == "OutOfMemoryError"
+
+    if isinstance(exc, KeyboardInterrupt):
+        safe_summary = "Interrupted by user or signal."
+    elif isinstance(exc, ImportError):
+        mod_name = getattr(exc, "name", None)
+        safe_mod = sanitize_text(str(mod_name), max_length=80) if mod_name else "unknown"
+        safe_summary = f"Missing required package/module: {safe_mod}"
+    elif cuda_oom:
+        safe_summary = f"CUDA out of memory during stage {stage!r}."
+    elif "CUDA GPU is required" in raw:
+        safe_summary = "CUDA GPU is required for 4-bit training."
+    elif isinstance(exc, FileExistsError):
+        safe_summary = "Output directory or file already exists; overwrite refused."
+    elif isinstance(err_no, int) and err_no > 0:
+        safe_summary = f"OSError errno={err_no} ({os.strerror(err_no)}) during stage {stage!r}."
+    else:
+        # Avoid echoing arbitrary third-party exception messages that could contain dataset rows.
+        safe_summary = (
+            f"{exc_type} during stage {stage!r}; raw exception text withheld from manifest "
+            "to prevent dataset or credential exposure."
+        )
+
     return {
-        "type": type(exc).__name__,
-        "message": sanitize_text(str(exc)),
+        "type": exc_type,
+        "stage": stage,
+        "safe_summary": safe_summary,
+        "errno": err_no if isinstance(err_no, int) else None,
+        "cuda_oom": cuda_oom,
     }
 
 
@@ -71,14 +134,37 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
+def write_exclusive_json(path: Path, payload: dict[str, Any]) -> None:
+    """Create a JSON file atomically only if it does not already exist (no overwrite)."""
+    if path.is_symlink():
+        raise FileExistsError(f"Refusing to write through symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="\n") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2, sort_keys=True)
+        f.write("\n")
+
+
+def _reject_symlink_chain(path: Path, stop_at: Path | None = None) -> None:
+    cur = path
+    while True:
+        if cur.is_symlink():
+            raise FileExistsError(f"Refusing symlink in run output path: {cur}")
+        if stop_at is not None and cur == stop_at:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+
 def allocate_run_dir(out_root: Path, run_id: str | None = None) -> tuple[str, Path]:
-    """Allocate a fresh non-empty-guarded directory for a single run."""
+    """Exclusively allocate a fresh per-run directory without allowing overwrites or symlinks."""
     chosen_id = run_id if run_id is not None else generate_run_id()
     if not _RUN_ID_RE.fullmatch(chosen_id) or chosen_id in {".", ".."}:
         raise ValueError(
             f"Invalid --run-id {chosen_id!r}; use only ASCII letters, digits, '.', '_' or '-'."
         )
 
+    _reject_symlink_chain(out_root)
     if out_root.exists():
         if not out_root.is_dir():
             raise FileExistsError(f"Output path exists and is not a directory: {out_root}")
@@ -89,20 +175,25 @@ def allocate_run_dir(out_root: Path, run_id: str | None = None) -> tuple[str, Pa
                 f"Output root {out_root} already contains artifacts from an earlier run; "
                 "specify a parent output directory instead."
             )
+    else:
+        out_root.mkdir(parents=True, exist_ok=True)
 
     run_dir = out_root / chosen_id
-    if run_dir.exists():
-        if not run_dir.is_dir() or any(run_dir.iterdir()):
-            raise FileExistsError(
-                f"Refusing to overwrite non-empty run directory: {run_dir}. "
-                "Use a new --run-id or omit --run-id to generate a unique directory."
-            )
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if run_dir.is_symlink():
+        raise FileExistsError(f"Refusing symlink run output directory: {run_dir}")
+    # Exclusive directory creation prevents two concurrent processes sharing the same run_dir.
+    try:
+        run_dir.mkdir(parents=False, exist_ok=False)
+    except FileExistsError:
+        raise FileExistsError(
+            f"Refusing to overwrite or share existing run directory: {run_dir}. "
+            "Use a new --run-id or omit --run-id to generate a unique directory."
+        ) from None
     return chosen_id, run_dir
 
 
 def collect_git_metadata(repo_root: Path) -> dict[str, Any]:
-    """Capture current commit SHA, branch, and dirty flag without failing outside git."""
+    """Capture current commit SHA, sanitized branch, and dirty flag without remote credentials."""
     result: dict[str, Any] = {"commit_sha": None, "branch": None, "dirty": None}
     if shutil.which("git") is None:
         return result
@@ -126,7 +217,8 @@ def collect_git_metadata(repo_root: Path) -> dict[str, Any]:
             check=False,
         )
         if br.returncode == 0:
-            result["branch"] = br.stdout.strip() or None
+            raw_br = br.stdout.strip()
+            result["branch"] = sanitize_text(raw_br, max_length=120) if raw_br else None
         st = subprocess.run(
             ["git", "status", "--porcelain"],
             cwd=repo_root,
@@ -137,9 +229,7 @@ def collect_git_metadata(repo_root: Path) -> dict[str, Any]:
         )
         if st.returncode == 0:
             result["dirty"] = bool(st.stdout.strip())
-    except OSError:
-        pass
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         pass
     return result
 
@@ -223,54 +313,131 @@ def reset_cuda_peak_memory(torch_mod: Any) -> None:
                 pass
 
 
-def collect_cuda_peak_memory(torch_mod: Any) -> dict[str, int | float | None]:
+def read_cuda_peak_pair(torch_mod: Any) -> tuple[int | None, int | None]:
+    """Return (max_memory_allocated_bytes, max_memory_reserved_bytes) or (None, None)."""
     cuda_mod = getattr(torch_mod, "cuda", None)
-    empty: dict[str, int | float | None] = {
-        "peak_allocated_bytes": None,
-        "peak_reserved_bytes": None,
-        "peak_allocated_mb": None,
-        "peak_reserved_mb": None,
-    }
     if cuda_mod is None or not bool(cuda_mod.is_available()):
-        return empty
+        return None, None
     alloc_fn = getattr(cuda_mod, "max_memory_allocated", None)
     res_fn = getattr(cuda_mod, "max_memory_reserved", None)
     try:
         alloc_b = int(alloc_fn()) if callable(alloc_fn) else None
         res_b = int(res_fn()) if callable(res_fn) else None
+        return alloc_b, res_b
     except Exception:
-        return empty
+        return None, None
+
+
+def build_memory_summary(
+    *,
+    run_alloc_bytes: int | None,
+    run_res_bytes: int | None,
+    train_alloc_bytes: int | None,
+    train_res_bytes: int | None,
+) -> dict[str, int | float | None]:
+    def _to_mb(val: int | None) -> float | None:
+        return round(val / (1024**2), 2) if val is not None else None
+
     return {
-        "peak_allocated_bytes": alloc_b,
-        "peak_reserved_bytes": res_b,
-        "peak_allocated_mb": round(alloc_b / (1024**2), 2) if alloc_b is not None else None,
-        "peak_reserved_mb": round(res_b / (1024**2), 2) if res_b is not None else None,
+        "run_peak_allocated_bytes": run_alloc_bytes,
+        "run_peak_reserved_bytes": run_res_bytes,
+        "run_peak_allocated_mb": _to_mb(run_alloc_bytes),
+        "run_peak_reserved_mb": _to_mb(run_res_bytes),
+        "training_peak_allocated_bytes": train_alloc_bytes,
+        "training_peak_reserved_bytes": train_res_bytes,
+        "training_peak_allocated_mb": _to_mb(train_alloc_bytes),
+        "training_peak_reserved_mb": _to_mb(train_res_bytes),
     }
 
 
-def collect_parameter_counts(model: Any) -> dict[str, int | float | None]:
-    empty: dict[str, int | float | None] = {
+def _logical_param_numel(param: Any) -> tuple[int, bool]:
+    """Return (logical_numel, is_quantized_storage) handling bitsandbytes Params4bit."""
+    quant_state = getattr(param, "quant_state", None)
+    if quant_state is not None:
+        q_shape = getattr(quant_state, "shape", None)
+        if q_shape is not None:
+            q_numel_fn = getattr(q_shape, "numel", None)
+            if callable(q_numel_fn):
+                return int(q_numel_fn()), True
+            logical = 1
+            for dim in q_shape:
+                logical *= int(dim)
+            return logical, True
+    if bool(getattr(param, "bnb_quantized", False)):
+        return int(param.numel()), True
+    return int(param.numel()), False
+
+
+def collect_parameter_counts(model: Any) -> dict[str, int | float | str | None]:
+    """Count logical model parameters vs trainable parameters vs quantized packed storage."""
+    empty: dict[str, int | float | str | None] = {
         "total_parameters": None,
         "trainable_parameters": None,
         "trainable_ratio": None,
+        "quantized_storage_elements": None,
+        "parameter_storage_bytes": None,
+        "count_method": None,
     }
+
     named_params = getattr(model, "named_parameters", None)
-    if not callable(named_params):
+    raw_quant_elements = 0
+    raw_storage_bytes: int | None = None
+    has_quantized = False
+    manual_total = 0
+    manual_trainable = 0
+    saw_params = False
+
+    if callable(named_params):
+        try:
+            byte_sum = 0
+            all_have_elem_size = True
+            for _, param in named_params():
+                saw_params = True
+                storage_elems = int(param.numel())
+                logical_elems, is_quant = _logical_param_numel(param)
+                if is_quant:
+                    has_quantized = True
+                    raw_quant_elements += storage_elems
+                manual_total += logical_elems
+                if getattr(param, "requires_grad", False):
+                    manual_trainable += int(param.numel())
+                elem_size_fn = getattr(param, "element_size", None)
+                if callable(elem_size_fn):
+                    byte_sum += storage_elems * int(elem_size_fn())
+                else:
+                    all_have_elem_size = False
+            if saw_params and all_have_elem_size:
+                raw_storage_bytes = byte_sum
+        except Exception:
+            saw_params = False
+
+    peft_counter = getattr(model, "get_nb_trainable_parameters", None)
+    if callable(peft_counter):
+        try:
+            trainable, total = peft_counter()
+            total_i = int(total)
+            trainable_i = int(trainable)
+            return {
+                "total_parameters": total_i,
+                "trainable_parameters": trainable_i,
+                "trainable_ratio": round(trainable_i / total_i, 8) if total_i > 0 else None,
+                "quantized_storage_elements": raw_quant_elements if has_quantized else (0 if saw_params else None),
+                "parameter_storage_bytes": raw_storage_bytes,
+                "count_method": "peft.get_nb_trainable_parameters",
+            }
+        except Exception:
+            pass
+
+    if not saw_params:
         return empty
-    try:
-        total = 0
-        trainable = 0
-        for _, param in named_params():
-            numel = int(param.numel())
-            total += numel
-            if getattr(param, "requires_grad", False):
-                trainable += numel
-    except Exception:
-        return empty
+
     return {
-        "total_parameters": total,
-        "trainable_parameters": trainable,
-        "trainable_ratio": round(trainable / total, 8) if total > 0 else None,
+        "total_parameters": manual_total,
+        "trainable_parameters": manual_trainable,
+        "trainable_ratio": round(manual_trainable / manual_total, 8) if manual_total > 0 else None,
+        "quantized_storage_elements": raw_quant_elements if has_quantized else 0,
+        "parameter_storage_bytes": raw_storage_bytes,
+        "count_method": "named_parameters_quant_aware",
     }
 
 
@@ -281,7 +448,7 @@ def collect_artifact_checksums(run_dir: Path) -> dict[str, Any]:
     artifacts: dict[str, dict[str, Any]] = {}
     checkpoints: list[str] = []
     for entry in sorted(run_dir.rglob("*")):
-        if not entry.is_file():
+        if entry.is_symlink() or not entry.is_file():
             continue
         rel = entry.relative_to(run_dir).as_posix()
         if rel == "run_manifest.json" or rel.endswith(".tmp"):
@@ -350,7 +517,7 @@ class RunManifestTracker:
         run_id: str,
         run_dir: Path,
         repo_root: Path,
-        command_argv: list[str],
+        command_argv: Sequence[str],
         model_id: str,
         model_revision: str | None,
         data_provenance: dict[str, Any],
@@ -363,12 +530,13 @@ class RunManifestTracker:
         self.manifest_path = run_dir / "run_manifest.json"
         self.run_dir = run_dir
         self._t0 = time.monotonic()
+        self.stage = "init"
         self.payload: dict[str, Any] = {
             "schema_version": RUN_MANIFEST_SCHEMA_VERSION,
             "run_id": run_id,
             "run_dir_name": run_dir.name,
             "status": "running",
-            "command_sanitized": sanitize_text(" ".join(command_argv)),
+            "command_sanitized": sanitize_cli_argv(command_argv),
             "git": collect_git_metadata(repo_root),
             "model": {
                 "base_model_identifier": model_id,
@@ -390,31 +558,45 @@ class RunManifestTracker:
                 "total_parameters": None,
                 "trainable_parameters": None,
                 "trainable_ratio": None,
+                "quantized_storage_elements": None,
+                "parameter_storage_bytes": None,
+                "count_method": None,
             },
             "timing": {
                 "started_at": utc_now_iso(),
                 "ended_at": None,
-                "wall_time_seconds": None,
+                "total_run_seconds": None,
+                "model_load_seconds": None,
+                "train_seconds": None,
+                "save_seconds": None,
             },
-            "memory": {
-                "peak_allocated_bytes": None,
-                "peak_reserved_bytes": None,
-                "peak_allocated_mb": None,
-                "peak_reserved_mb": None,
-            },
+            "memory": build_memory_summary(
+                run_alloc_bytes=None,
+                run_res_bytes=None,
+                train_alloc_bytes=None,
+                train_res_bytes=None,
+            ),
             "checkpoints": [],
             "artifacts": {},
             "artifact_tree_sha256": None,
+            "artifact_collection_error": None,
             "error": None,
         }
+        write_exclusive_json(self.manifest_path, self.payload)
+
+    def update_environment(self, environment_updates: dict[str, Any]) -> None:
+        self.payload["environment"].update(environment_updates)
         atomic_write_json(self.manifest_path, self.payload)
+
+    def set_stage_timing(self, field: str, seconds: float) -> None:
+        self.payload["timing"][field] = round(seconds, 3)
 
     def update_model_and_params(
         self,
         *,
         resolved_model_revision: str | None,
         tokenizer_revision: str | None,
-        parameter_counts: dict[str, int | float | None],
+        parameter_counts: dict[str, int | float | str | None],
     ) -> None:
         self.payload["model"]["resolved_model_revision"] = resolved_model_revision
         self.payload["model"]["tokenizer_revision"] = tokenizer_revision
@@ -427,21 +609,30 @@ class RunManifestTracker:
         status: str,
         memory: dict[str, int | float | None] | None = None,
         error: BaseException | None = None,
+        stage: str | None = None,
     ) -> None:
         if status not in {"success", "failed", "interrupted"}:
             raise ValueError(f"Unsupported final run status: {status!r}")
         elapsed = round(time.monotonic() - self._t0, 3)
         self.payload["status"] = status
         self.payload["timing"]["ended_at"] = utc_now_iso()
-        self.payload["timing"]["wall_time_seconds"] = elapsed
+        self.payload["timing"]["total_run_seconds"] = elapsed
         if memory is not None:
             self.payload["memory"] = memory
-        artifact_info = collect_artifact_checksums(self.run_dir)
-        self.payload["checkpoints"] = artifact_info["checkpoints"]
-        self.payload["artifacts"] = artifact_info["artifacts"]
-        digest = hashlib.sha256(
-            json.dumps(artifact_info, sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        self.payload["artifact_tree_sha256"] = digest
-        self.payload["error"] = sanitize_error(error) if error is not None else None
+        self.payload["error"] = (
+            sanitize_error(error, stage=stage or self.stage) if error is not None else None
+        )
+        try:
+            artifact_info = collect_artifact_checksums(self.run_dir)
+            self.payload["checkpoints"] = artifact_info["checkpoints"]
+            self.payload["artifacts"] = artifact_info["artifacts"]
+            self.payload["artifact_tree_sha256"] = hashlib.sha256(
+                json.dumps(artifact_info, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            self.payload["artifact_collection_error"] = None
+        except Exception as post_exc:
+            # Never mask the primary error or leave status='running' if post-scan fails.
+            self.payload["artifact_collection_error"] = sanitize_error(
+                post_exc, stage="finalize_artifacts"
+            )
         atomic_write_json(self.manifest_path, self.payload)

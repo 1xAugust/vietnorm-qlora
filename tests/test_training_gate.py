@@ -82,6 +82,7 @@ def train_args(data_dir, *extra):
     return [
         "--train", str(data_dir / "train.jsonl"),
         "--validation", str(data_dir / "dev.jsonl"),
+        "--out", str(data_dir / "runs"),
         *extra,
     ]
 

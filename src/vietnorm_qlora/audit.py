@@ -18,6 +18,8 @@ from .evaluation import edit_distance
 from .prompt import SYSTEM_INSTRUCTION
 
 DEFAULT_NEAR_THRESHOLD = 0.85
+AUDIT_POLICY_VERSION = "l4-v1"
+PASS_STATUSES = ("PASS", "PASS_WITH_WARNINGS")
 REQUIRED_SPLITS = ("train", "dev", "test")
 HELD_OUT_SPLITS = ("dev", "test")
 SPLIT_PAIRS = (("train", "dev"), ("train", "test"), ("dev", "test"))
@@ -197,12 +199,12 @@ def load_split_rows(path: Path | str) -> list[dict[str, str]]:
     return rows
 
 
-def _find_near_duplicate_pairs(
+def _iter_near_duplicate_pairs(
     unique_a: list[str],
     unique_b: list[str] | None,
     config: NearDuplicateConfig,
-) -> int:
-    """Count distinct pairs with similarity >= threshold and distinct raw strings.
+):
+    """Yield distinct (raw_a, raw_b) pairs with similarity >= threshold and distinct raw strings.
 
     Uses length partitioning and Pigeonhole substring indexing for deterministic,
     exact candidate filtering with zero false negatives.
@@ -222,7 +224,6 @@ def _find_near_duplicate_pairs(
         by_len_b[len(can_b)].append((raw_b, can_b))
 
     th = _exact_threshold(config.threshold)
-    count = 0
     lengths_a = sorted(by_len_a.keys())
 
     for L_a in lengths_a:
@@ -244,7 +245,6 @@ def _find_near_duplicate_pairs(
             max_dist = _max_distance(th, max_len)
 
             if max_dist == 0:
-                # Similarity requires distance 0 (exact canonical match with distinct raw text)
                 b_map: dict[str, list[str]] = defaultdict(list)
                 for raw_b, can_b in items_b:
                     b_map[can_b].append(raw_b)
@@ -253,17 +253,16 @@ def _find_near_duplicate_pairs(
                     for raw_b in b_map.get(can_a, []):
                         if is_internal:
                             if raw_a < raw_b:
-                                count += 1
+                                yield raw_a, raw_b
                         else:
                             if raw_a != raw_b:
-                                count += 1
+                                yield raw_a, raw_b
                 continue
 
             k_blocks = max_dist + 1
             block_len = L_a // k_blocks
 
             if block_len < 2:
-                # Direct comparison for small blocks
                 for pos_a, (raw_a, can_a) in enumerate(items_a):
                     start_b = (pos_a + 1) if (is_internal and L_a == L_b) else 0
                     for raw_b, can_b in items_b[start_b:]:
@@ -271,10 +270,8 @@ def _find_near_duplicate_pairs(
                             continue
                         d = bounded_edit_distance(can_a, can_b, max_dist)
                         if d is not None:
-                            count += 1
+                            yield raw_a, raw_b
             else:
-                # Pigeonhole Principle: At least one of k_blocks non-overlapping
-                # blocks of can_a must occur verbatim as a substring in can_b.
                 b_sub_index: dict[str, list[int]] = defaultdict(list)
                 for pos_b, (_, can_b) in enumerate(items_b):
                     for st in range(len(can_b) - block_len + 1):
@@ -295,9 +292,76 @@ def _find_near_duplicate_pairs(
                             continue
                         d = bounded_edit_distance(can_a, can_b, max_dist)
                         if d is not None:
-                            count += 1
+                            yield raw_a, raw_b
 
-    return count
+
+def _find_near_duplicate_pairs(
+    unique_a: list[str],
+    unique_b: list[str] | None,
+    config: NearDuplicateConfig,
+) -> int:
+    """Count distinct pairs with similarity >= threshold and distinct raw strings."""
+    return sum(1 for _ in _iter_near_duplicate_pairs(unique_a, unique_b, config))
+
+
+def filter_train_split_l4(
+    train_rows: Sequence[dict[str, Any]],
+    dev_rows: Sequence[dict[str, Any]],
+    test_rows: Sequence[dict[str, Any]],
+    config: NearDuplicateConfig | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Deterministically clean train under L4 policy without touching dev or test.
+
+    1. Deduplicate internal train exact (original, normalized) pairs (keep first).
+    2. Remove train rows whose original matches or is near-duplicate (>= threshold)
+       with any dev or test original. Uses only input originals, never targets.
+    """
+    if config is None:
+        config = NearDuplicateConfig()
+
+    seen_pairs: set[tuple[str, str]] = set()
+    deduped_train: list[dict[str, Any]] = []
+    removed_internal_exact_pair_rows = 0
+    for row in train_rows:
+        pair = (row["original"], row["normalized"])
+        if pair in seen_pairs:
+            removed_internal_exact_pair_rows += 1
+            continue
+        seen_pairs.add(pair)
+        deduped_train.append(dict(row))
+
+    held_out_originals = sorted(
+        {row["original"] for row in dev_rows} | {row["original"] for row in test_rows}
+    )
+    held_out_set = set(held_out_originals)
+    unique_train_originals = sorted({row["original"] for row in deduped_train})
+
+    colliding_originals = set(held_out_set)
+    for raw_train, _ in _iter_near_duplicate_pairs(
+        unique_train_originals, held_out_originals, config
+    ):
+        colliding_originals.add(raw_train)
+
+    kept_train: list[dict[str, Any]] = []
+    removed_cross_split_rows = 0
+    for row in deduped_train:
+        if row["original"] in colliding_originals:
+            removed_cross_split_rows += 1
+            continue
+        kept_train.append(row)
+
+    summary = {
+        "policy_version": AUDIT_POLICY_VERSION,
+        "near_duplicate_threshold": config.threshold,
+        "train_rows_before_filter": len(train_rows),
+        "train_rows_after_filter": len(kept_train),
+        "removed_internal_exact_pair_rows": removed_internal_exact_pair_rows,
+        "removed_cross_split_rows": removed_cross_split_rows,
+        "total_removed_train_rows": len(train_rows) - len(kept_train),
+        "dev_rows_unchanged": len(dev_rows),
+        "test_rows_unchanged": len(test_rows),
+    }
+    return kept_train, summary
 
 
 def audit_split_internal(
@@ -420,19 +484,42 @@ def audit_splits(
     for a, b in SPLIT_PAIRS:
         cross_split_audit[f"{a}-{b}"] = audit_split_pair(splits[a], splits[b], config)
 
-    cross_split_collisions = sum(
-        res["exact_original"] + res["near_duplicate_original"]
-        for res in cross_split_audit.values()
+    blocking_train_cross = sum(
+        cross_split_audit[pair]["exact_original"]
+        + cross_split_audit[pair]["exact_full_pair"]
+        + cross_split_audit[pair]["inconsistent_target"]
+        + cross_split_audit[pair]["near_duplicate_original"]
+        for pair in ("train-dev", "train-test")
     )
+    blocking_dev_test = (
+        cross_split_audit["dev-test"]["exact_original"]
+        + cross_split_audit["dev-test"]["exact_full_pair"]
+        + cross_split_audit["dev-test"]["inconsistent_target"]
+    )
+    cross_split_collisions = blocking_train_cross + blocking_dev_test
     internal_collisions = sum(
         res["exact_pair_duplicates"] + res["inconsistent_target"]
         for res in internal_audit.values()
     )
 
+    warnings: list[str] = []
+    dev_test_near_dup = cross_split_audit["dev-test"]["near_duplicate_original"]
+    if dev_test_near_dup > 0:
+        warnings.append(
+            f"dev-test has {dev_test_near_dup} near_duplicate_original pair(s) at threshold "
+            f"{config.threshold}; held-out splits kept untouched under policy {AUDIT_POLICY_VERSION}"
+        )
+
     has_cross_split_leakage = cross_split_collisions > 0
     has_internal_collision = internal_collisions > 0
     has_leakage = has_cross_split_leakage or has_internal_collision
-    status = "FAIL" if has_leakage else "PASS"
+    has_warnings = bool(warnings)
+    if has_leakage:
+        status = "FAIL"
+    elif has_warnings:
+        status = "PASS_WITH_WARNINGS"
+    else:
+        status = "PASS"
 
     collision_totals = {
         "cross_split_exact_full_pair": sum(
@@ -487,7 +574,10 @@ def audit_splits(
 
     return {
         "status": status,
+        "audit_policy_version": AUDIT_POLICY_VERSION,
         "has_leakage": has_leakage,
+        "has_warnings": has_warnings,
+        "warnings": warnings,
         "has_cross_split_leakage": has_cross_split_leakage,
         "has_internal_collision": has_internal_collision,
         "near_duplicate_config": config.to_dict(),
@@ -534,7 +624,10 @@ def manifest_audit_entry(
     """Audit summary stored in manifest.json: counts and file hashes, no row text."""
     return {
         "status": report["status"],
+        "audit_policy_version": report["audit_policy_version"],
         "has_leakage": report["has_leakage"],
+        "has_warnings": report["has_warnings"],
+        "warnings": report["warnings"],
         "audit_scope": audit_scope,
         "split_sizes": report["split_sizes"],
         "split_sha256": split_sha256,

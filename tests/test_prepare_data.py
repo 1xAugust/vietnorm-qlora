@@ -70,8 +70,10 @@ def test_manifest_is_stable_and_records_provenance_without_row_text(tmp_path, mo
     second_output = tmp_path / "second"
 
     common_args = [
+        "--source",
+        "hf",
         "--dataset",
-        "visolex/ViLexNorm",
+        "synthetic/ViLexNorm",
         "--revision",
         "requested-commit",
         "--max-train",
@@ -83,14 +85,14 @@ def test_manifest_is_stable_and_records_provenance_without_row_text(tmp_path, mo
     prepare_data.main([*common_args, "--output-dir", str(second_output)])
 
     assert calls == [
-        ("visolex/ViLexNorm", {"split": "train", "revision": "requested-commit"}),
-        ("visolex/ViLexNorm", {"split": "train", "revision": "requested-commit"}),
+        ("synthetic/ViLexNorm", {"split": "train", "revision": "requested-commit"}),
+        ("synthetic/ViLexNorm", {"split": "train", "revision": "requested-commit"}),
     ]
     first_manifest_bytes = (first_output / "manifest.json").read_bytes()
     assert first_manifest_bytes == (second_output / "manifest.json").read_bytes()
     manifest = json.loads(first_manifest_bytes)
     assert manifest == {
-        "dataset_identifier": "visolex/ViLexNorm",
+        "dataset_identifier": "synthetic/ViLexNorm",
         "fingerprint": "fake-fingerprint",
         "input_schema": ["original", "normalized", "type"],
         "max_train": 2,
@@ -152,7 +154,7 @@ def test_rejects_type_values_that_are_not_exactly_the_permitted_splits(
     install_fake_datasets(monkeypatch, FakeDataset(rows))
 
     with pytest.raises(ValueError, match=message):
-        prepare_data.main(["--output-dir", str(tmp_path)])
+        prepare_data.main(["--source", "hf", "--output-dir", str(tmp_path)])
 
 
 def test_rejects_missing_required_columns(tmp_path, monkeypatch):
@@ -160,4 +162,167 @@ def test_rejects_missing_required_columns(tmp_path, monkeypatch):
     install_fake_datasets(monkeypatch, dataset)
 
     with pytest.raises(ValueError, match="missing required columns: normalized"):
-        prepare_data.main(["--output-dir", str(tmp_path)])
+        prepare_data.main(["--source", "hf", "--output-dir", str(tmp_path)])
+
+
+def test_hf_dataset_without_type_column_gives_helpful_error(tmp_path, monkeypatch):
+    dataset = FakeDataset([], column_names=("original", "normalized", "input", "output"))
+    install_fake_datasets(monkeypatch, dataset)
+    with pytest.raises(ValueError, match=r"missing required columns: type.*ngxtnhi/ViLexNorm"):
+        prepare_data.main(
+            ["--source", "hf", "--dataset", "visolex/ViLexNorm", "--output-dir", str(tmp_path)]
+        )
+
+
+def _write_csv_dir(csv_dir, splits):
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    for name, rows in splits.items():
+        lines = [",original,normalized\n"]
+        for idx, (orig, norm) in enumerate(rows):
+            lines.append(f'{idx},"{orig}","{norm}"\n')
+        (csv_dir / f"{name}.csv").write_text("".join(lines), encoding="utf-8")
+
+
+def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
+    from vietnorm_qlora import training_gate
+
+    csv_dir = tmp_path / "official_csv"
+    splits = {
+        "train": [
+            ("cau mot khac biet", "Câu một khác biệt"),
+            ("cau mot khac biet", "Câu một khác biệt"),  # internal exact pair duplicate
+            ("cau gan giong dev 1234567890", "Target khac hoan toan"),  # near-dup vs dev
+            ("cau gan giong test abcdefghij", "Target khac hoan toan"),  # near-dup vs test
+            ("cau hai rieng biet", "Câu hai riêng biệt"),
+            ("cau ba doc lap", "Câu ba độc lập"),
+            ("cau bon binh thuong", "Câu bốn bình thường"),
+            ("cau nam hoan chinh", "Câu năm hoàn chỉnh"),
+            ("cau sau khong trung", "Câu sáu không trùng"),
+        ],
+        "dev": [
+            ("cau gan giong dev 123456789x", "Đích dev hoàn toàn khác"),
+            ("cau dev thu hai dai hon nhieu", "Đích dev thứ hai"),
+        ],
+        "test": [
+            ("cau gan giong test abcdefghix", "Đích test hoàn toàn khác"),
+            ("cau dev thu hai dai hon nhieu a", "Đích test near-dup với dev"),  # dev-test near-dup
+        ],
+    }
+    _write_csv_dir(csv_dir, splits)
+
+    out_a = tmp_path / "run_a"
+    out_b = tmp_path / "run_b"
+    args = [
+        "--csv-dir", str(csv_dir),
+        "--revision", "1070c6b9b00830fad278f48d9797df9ae1c942ac",
+        "--filter-l4",
+        "--subset-sizes", "2", "4", "6",
+        "--seed", "42",
+        "--audit",
+    ]
+    assert prepare_data.main([*args, "--output-dir", str(out_a)]) == 0
+    assert prepare_data.main([*args, "--output-dir", str(out_b)]) == 0
+
+    # Reproducibility: identical manifest & subset bytes across runs
+    assert (out_a / "manifest.json").read_bytes() == (out_b / "manifest.json").read_bytes()
+    for k in ("2", "4", "6"):
+        for fname in ("train.jsonl", "dev.jsonl", "test.jsonl", "manifest.json", "audit_report.json"):
+            assert (out_a / "subsets" / k / fname).read_bytes() == (
+                out_b / "subsets" / k / fname
+            ).read_bytes()
+
+    # Check LF line endings (no CRLF)
+    for jsonl in out_a.rglob("*.jsonl"):
+        assert b"\r\n" not in jsonl.read_bytes()
+
+    parent_manifest = json.loads((out_a / "manifest.json").read_text(encoding="utf-8"))
+    assert parent_manifest["train_filtering"] == {
+        "dev_rows_unchanged": 2,
+        "near_duplicate_threshold": 0.85,
+        "policy_version": "l4-v1",
+        "removed_cross_split_rows": 2,
+        "removed_internal_exact_pair_rows": 1,
+        "test_rows_unchanged": 2,
+        "total_removed_train_rows": 3,
+        "train_rows_after_filter": 6,
+        "train_rows_before_filter": 9,
+    }
+    assert parent_manifest["data_leakage_audit"]["status"] == "PASS_WITH_WARNINGS"
+    assert parent_manifest["data_leakage_audit"]["audit_policy_version"] == "l4-v1"
+
+    # Nested property: 2 subset is prefix of 4 subset, 4 subset is prefix of 6 subset
+    lines_2 = (out_a / "subsets" / "2" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+    lines_4 = (out_a / "subsets" / "4" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+    lines_6 = (out_a / "subsets" / "6" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines_2) == 2 and len(lines_4) == 4 and len(lines_6) == 6
+    assert lines_4[:2] == lines_2
+    assert lines_6[:4] == lines_4
+
+    # Parent dev/test untouched & identical across subsets; parent audit_report.json not overwritten
+    parent_report = json.loads((out_a / "audit_report.json").read_text(encoding="utf-8"))
+    assert parent_report["split_sizes"]["train"] == 6
+    for k in (2, 4, 6):
+        sub_dir = out_a / "subsets" / str(k)
+        assert (sub_dir / "dev.jsonl").read_bytes() == (out_a / "dev.jsonl").read_bytes()
+        assert (sub_dir / "test.jsonl").read_bytes() == (out_a / "test.jsonl").read_bytes()
+        sub_report = json.loads((sub_dir / "audit_report.json").read_text(encoding="utf-8"))
+        assert sub_report["split_sizes"]["train"] == k
+        training_gate.check_training_data(sub_dir / "train.jsonl", sub_dir / "dev.jsonl")
+
+
+def test_filter_l4_does_not_use_target_normalized_text(tmp_path):
+    from vietnorm_qlora.audit import filter_train_split_l4
+
+    # Train row has DIFFERENT original from dev/test, but IDENTICAL normalized target -> MUST NOT be removed
+    train_rows = [{"original": "input hoan toan khac", "normalized": "Đích giống hệt nhau"}]
+    dev_rows = [{"original": "cau dev khac han", "normalized": "Đích giống hệt nhau"}]
+    test_rows = [{"original": "cau test khac han", "normalized": "Đích giống hệt nhau"}]
+    kept, summary = filter_train_split_l4(train_rows, dev_rows, test_rows)
+    assert len(kept) == 1
+    assert summary["removed_cross_split_rows"] == 0
+
+
+def test_subset_sizes_validation_rejects_invalid_and_oversized(tmp_path):
+    csv_dir = tmp_path / "csv"
+    _write_csv_dir(csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]})
+
+    for bad in (["0"], ["-1"], ["2", "2"], ["3", "1"]):
+        with pytest.raises(SystemExit) as caught:
+            prepare_data.main(["--csv-dir", str(csv_dir), "--subset-sizes", *bad])
+        assert caught.value.code == 2
+
+    with pytest.raises(ValueError, match="exceeds available train rows"):
+        prepare_data.main(["--csv-dir", str(csv_dir), "--subset-sizes", "1", "3", "--output-dir", str(tmp_path / "o")])
+
+
+def test_ngxtnhi_github_loader_verifies_sha256_and_revision(tmp_path, monkeypatch):
+    import io
+    import urllib.request
+
+    with pytest.raises(ValueError, match="full 40-character commit SHA"):
+        prepare_data.main(["--revision", "main", "--output-dir", str(tmp_path)])
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda url, timeout=30: FakeResp(b",original,normalized\n0,tampered,tampered\n"),
+    )
+    with pytest.raises(ValueError, match="SHA-256"):
+        prepare_data.main([
+            "--revision", prepare_data.OFFICIAL_REVISION,
+            "--output-dir", str(tmp_path / "bad_sha"),
+        ])
+
+    custom_rev = "a" * 40
+    assert prepare_data.main(["--revision", custom_rev, "--output-dir", str(tmp_path / "ok"), "--max-train", "0"]) == 0
+    m = json.loads((tmp_path / "ok" / "manifest.json").read_text(encoding="utf-8"))
+    assert m["dataset_identifier"] == "ngxtnhi/ViLexNorm"
+    assert m["resolved_revision"] == custom_rev
+    assert "train" in m["source_csv_sha256"]

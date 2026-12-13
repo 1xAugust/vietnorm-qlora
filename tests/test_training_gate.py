@@ -23,7 +23,10 @@ ROWS = [
 def data_dir(tmp_path, monkeypatch):
     """Splits and manifest from the real prepare script, audited before the subset."""
     install_fake_datasets(monkeypatch, FakeDataset(ROWS))
-    assert prepare_data.main(["--audit", "--max-train", "1", "--output-dir", str(tmp_path)]) == 0
+    assert (
+        prepare_data.main(["--source", "hf", "--audit", "--max-train", "1", "--output-dir", str(tmp_path)])
+        == 0
+    )
     return tmp_path
 
 
@@ -206,7 +209,7 @@ def test_splits_in_the_wrong_role_are_refused(data_dir, capsys, train, validatio
 def test_data_written_with_allow_leakage_is_refused(tmp_path, monkeypatch, capsys):
     rows = [*ROWS, {**ROWS[0], "type": "test"}]
     install_fake_datasets(monkeypatch, FakeDataset(rows))
-    args = ["--audit", "--allow-leakage", "--output-dir", str(tmp_path)]
+    args = ["--source", "hf", "--audit", "--allow-leakage", "--output-dir", str(tmp_path)]
     assert prepare_data.main(args) == 0
     assert_refused(train_args(tmp_path), capsys, "status")
     # audit_data.py --allow-leakage only changes its own exit code.
@@ -216,7 +219,7 @@ def test_data_written_with_allow_leakage_is_refused(tmp_path, monkeypatch, capsy
 
 
 def test_prepare_without_audit_is_refused(data_dir, capsys):
-    assert prepare_data.main(["--output-dir", str(data_dir)]) == 0
+    assert prepare_data.main(["--source", "hf", "--output-dir", str(data_dir)]) == 0
     assert_refused(train_args(data_dir), capsys, "data_leakage_audit")
 
 
@@ -445,7 +448,7 @@ def test_gate_never_opens_the_test_file(data_dir, monkeypatch):
 def test_loose_threshold_does_not_open_the_gate(tmp_path, monkeypatch, capsys, command):
     near = {"original": "0123456788", "normalized": "khác", "type": "train"}
     install_fake_datasets(monkeypatch, FakeDataset([*ROWS, near]))
-    args = ["--audit", "--output-dir", str(tmp_path)]
+    args = ["--audit", "--source", "hf", "--output-dir", str(tmp_path)]
     assert prepare_data.main(args) == 1
     if command == "prepare":
         assert prepare_data.main([*args, "--near-threshold", "1.0"]) == 0
@@ -535,3 +538,48 @@ def test_train_subset_with_its_own_manifest_is_allowed(data_dir, capsys):
 def test_audit_without_update_manifest_does_not_need_prepared_hashes(data_dir):
     (data_dir / "manifest.json").unlink()
     assert audit_data.main(["--data-dir", str(data_dir), "--quiet"]) == 0
+
+
+def test_pass_with_warnings_is_allowed_for_dev_test_near_dup_only(tmp_path, monkeypatch, capsys):
+    rows = [
+        {"original": "câu huấn luyện riêng biệt", "normalized": "đích train", "type": "train"},
+        {"original": "một câu khá dài trong dev 01", "normalized": "đích dev", "type": "dev"},
+        {"original": "một câu khá dài trong dev 02", "normalized": "đích test", "type": "test"},
+    ]
+    install_fake_datasets(monkeypatch, FakeDataset(rows))
+    assert prepare_data.main(["--source", "hf", "--audit", "--output-dir", str(tmp_path)]) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["data_leakage_audit"]["status"] == "PASS_WITH_WARNINGS"
+    assert manifest["data_leakage_audit"]["audit_policy_version"] == "l4-v1"
+    assert_allowed(train_args(tmp_path))
+
+    # Tampered policy version or missing warnings or non-zero train collision must be refused
+    edit_manifest(tmp_path, lambda m: m["data_leakage_audit"].update(audit_policy_version="l4-v0"))
+    assert_refused(train_args(tmp_path), capsys, "audit_policy_version")
+
+    edit_manifest(
+        tmp_path,
+        lambda m: m["data_leakage_audit"].update(audit_policy_version="l4-v1", warnings=[]),
+    )
+    assert_refused(train_args(tmp_path), capsys, "warnings")
+
+    edit_manifest(
+        tmp_path,
+        lambda m: (
+            m["data_leakage_audit"].update(warnings=["w"]),
+            m["data_leakage_audit"]["cross_split_collisions"]["train-test"].update(
+                near_duplicate_original=1
+            ),
+        ),
+    )
+    assert_refused(train_args(tmp_path), capsys, "train-test")
+
+
+def test_forged_pass_with_nonzero_collisions_is_refused(data_dir, capsys):
+    edit_manifest(
+        data_dir,
+        lambda m: m["data_leakage_audit"]["internal_collisions"]["train"].update(
+            exact_pair_duplicates=1
+        ),
+    )
+    assert_refused(train_args(data_dir), capsys, "exact_pair_duplicates")

@@ -41,18 +41,17 @@ Lệnh `baseline` cố ý **không sửa** input; đây là đối chứng leave
 ViLexNorm là corpus của bên thứ ba theo giấy phép **CC BY-NC-SA 4.0**, không thuộc giấy phép MIT của repository này. Không có hàng dữ liệu ViLexNorm nào được đóng gói trong repository. Phải kiểm tra quyền sử dụng, attribution và revision trước khi tải, phân phối lại hoặc triển khai. Xem [DATA.md](DATA.md).
 
 ```bash
-python -m pip install -e '.[train]'
 python scripts/prepare_data.py \
-  --revision "<full ViLexNorm commit SHA>" \
+  --revision "1070c6b9b00830fad278f48d9797df9ae1c942ac" \
   --output-dir data/processed \
-  --max-train 3000
+  --filter-l4 \
+  --subset-sizes 1000 3000 5000 \
+  --audit
 ```
 
-Thay placeholder bằng commit SHA đầy đủ của revision ViLexNorm đã duyệt cho thí nghiệm. Script
-ghi `manifest.json` cạnh `train.jsonl`, `dev.jsonl` và `test.jsonl`; manifest chứa provenance,
-schema đầu vào và số hàng trước/sau subset, nhưng không chứa nội dung từng hàng của corpus.
+Mặc định script tải 3 file split chính thức (`train.csv`, `dev.csv`, `test.csv`) từ repository của tác giả `ngxtnhi/ViLexNorm` (commit `1070c6b9b00830fad278f48d9797df9ae1c942ac`, 10.467 cặp: 8.372/1.050/1.045) hoặc đọc cục bộ qua `--csv-dir`. Bản mirror Hugging Face `visolex/ViLexNorm` (`bde58f9`, 10.463 hàng) không còn cột `type` nên không dùng để tách split mặc định; với các nguồn Hugging Face có đủ `type`, dùng `--source hf`.
 
-Script tải `visolex/ViLexNorm` từ Hugging Face và lọc trường `type` để giữ membership `train`, `dev` và `test`. Các file prompt/completion sinh ra nằm trong thư mục được Git bỏ qua. Script không dùng test examples để training.
+Script ghi mọi file JSONL ở UTF-8 LF (`\n`), tạo `manifest.json` tại thư mục gốc và các thư mục con `subsets/1000/`, `subsets/3000/`, `subsets/5000/` theo quan hệ lồng nhau `1000 ⊂ 3000 ⊂ 5000` từ cùng một permutation (`--seed 42`). Cờ `--filter-l4` giữ nguyên `dev`/`test` gốc, chỉ lọc tất định ở `train` (loại bản trùng cặp nội bộ và mẫu `train` trùng hoặc near-duplicate `>= 0.85` với `original` của `dev`/`test`). Mỗi subset có `manifest.json` và `audit_report.json` riêng, nằm trong thư mục được Git bỏ qua.
 
 ## Kiểm tra duplicate và data leakage
 
@@ -69,8 +68,8 @@ Pipeline audit kiểm tra deterministic:
 - Trùng lặp chéo split giữa `train-dev`, `train-test`, `dev-test`: exact `original`, exact `normalized`, exact full pair, `inconsistent_target`, và near-duplicate input;
 - Near-duplicate Unicode tiếng Việt: chuẩn hóa Unicode NFC, case-folding, gộp khoảng trắng thừa và tính normalized Levenshtein similarity với threshold mặc định `0.85` (cấu hình được qua `--near-threshold`);
 - An toàn dữ liệu: báo cáo tổng hợp chỉ xuất số lượng count, mặc định không để lộ raw text của dataset;
-- Exit behavior: trả exit code `0` khi sạch (PASS) và exit code khác `0` (`1`) khi phát hiện leakage (FAIL), `2` khi thiếu split hoặc split rỗng.
-- `prepare_data.py --audit` audit toàn bộ split trước `--max-train`; nếu FAIL thì không ghi file và trả exit code `1`, trừ khi dùng `--allow-leakage`.
+- Exit behavior: trả exit code `0` khi sạch (`PASS`) hoặc chỉ còn cảnh báo `near_duplicate_original` giữa `dev-test` dưới chính sách đã duyệt `l4-v1` (`PASS_WITH_WARNINGS`), trả `1` khi phát hiện leakage/collision bị cấm (`FAIL`), `2` khi thiếu/thừa/rỗng split hoặc sai schema.
+- `prepare_data.py --audit` audit toàn bộ split trước khi cắt subset; nếu `FAIL` thì không ghi file và trả exit code `1`, trừ khi dùng `--allow-leakage`.
 
 ## Huấn luyện QLoRA (GPU / thử nghiệm)
 
@@ -80,7 +79,7 @@ Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp ph
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --out outputs/qwen15b-qlora
 ```
 
-Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` khớp SHA-256 của file train và dev, với dev/test đúng bản do `prepare_data.py` ghi và threshold near-duplicate không quá `0.85`. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
+Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` hoặc `PASS_WITH_WARNINGS` khớp chính sách `l4-v1` và SHA-256 của file train và dev, với dev/test đúng bản do `prepare_data.py` ghi và threshold near-duplicate không quá `0.85`. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
 
 Script hiện dùng 4-bit NF4 BitsAndBytes, PEFT LoRA rank 16 và TRL `SFTTrainer`. API của Transformers, TRL hoặc PEFT có thể thay đổi; công thức chưa được xác minh end-to-end. Không thay đổi hyperparameters hoặc base model mà không ghi nhận đó là một biến thí nghiệm riêng.
 

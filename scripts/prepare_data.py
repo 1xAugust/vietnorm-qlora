@@ -9,11 +9,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-INSTRUCTION = (
-    "Chuẩn hóa văn bản tiếng Việt trên mạng xã hội: sửa viết tắt, teencode và lỗi chính tả "
-    "nhưng giữ nguyên ý nghĩa, tên riêng và phần đã đúng. "
-    "Chỉ trả về văn bản đã chuẩn hóa."
-)
+from vietnorm_qlora.prompt import SYSTEM_INSTRUCTION
+
+INSTRUCTION = SYSTEM_INSTRUCTION
 REQUIRED_COLUMNS = frozenset({"original", "normalized", "type"})
 SPLIT_NAMES = ("train", "dev", "test")
 

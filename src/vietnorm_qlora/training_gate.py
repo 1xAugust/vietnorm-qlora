@@ -146,6 +146,55 @@ def _check_policy_and_collisions(audit: dict[str, Any]) -> None:
     if status == "PASS_WITH_WARNINGS" and dev_test_near == 0:
         raise TrainingDataError("PASS_WITH_WARNINGS requires dev-test near_duplicate_original > 0")
 
+    split_sizes = audit.get("split_sizes")
+    if not isinstance(split_sizes, dict):
+        raise TrainingDataError("audit must include split_sizes")
+    for split_name in REQUIRED_SPLITS:
+        count = _require_nonneg_int(split_sizes, split_name, "split_sizes")
+        total_rows = _require_nonneg_int(
+            internal[split_name], "total_rows", f"internal_collisions[{split_name!r}]"
+        )
+        if count <= 0 or count != total_rows:
+            raise TrainingDataError(
+                f"audit split_sizes[{split_name!r}] must match internal total_rows > 0"
+            )
+
+    collision_totals = audit.get("collision_totals")
+    if not isinstance(collision_totals, dict):
+        raise TrainingDataError("audit must include collision_totals")
+    expected_totals = {
+        "cross_split_exact_full_pair": sum(
+            _require_nonneg_int(cross[p], "exact_full_pair", f"cross_split_collisions[{p!r}]")
+            for p in ("train-dev", "train-test", "dev-test")
+        ),
+        "cross_split_exact_original": sum(
+            _require_nonneg_int(cross[p], "exact_original", f"cross_split_collisions[{p!r}]")
+            for p in ("train-dev", "train-test", "dev-test")
+        ),
+        "cross_split_inconsistent_target": sum(
+            _require_nonneg_int(cross[p], "inconsistent_target", f"cross_split_collisions[{p!r}]")
+            for p in ("train-dev", "train-test", "dev-test")
+        ),
+        "cross_split_near_duplicate_original": sum(
+            _require_nonneg_int(cross[p], "near_duplicate_original", f"cross_split_collisions[{p!r}]")
+            for p in ("train-dev", "train-test", "dev-test")
+        ),
+        "internal_exact_pair_duplicates": sum(
+            _require_nonneg_int(internal[s], "exact_pair_duplicates", f"internal_collisions[{s!r}]")
+            for s in REQUIRED_SPLITS
+        ),
+        "internal_inconsistent_target": sum(
+            _require_nonneg_int(internal[s], "inconsistent_target", f"internal_collisions[{s!r}]")
+            for s in REQUIRED_SPLITS
+        ),
+    }
+    for key, expected_val in expected_totals.items():
+        actual_val = _require_nonneg_int(collision_totals, key, "collision_totals")
+        if actual_val != expected_val:
+            raise TrainingDataError(
+                f"audit collision_totals[{key!r}] does not match detailed collisions"
+            )
+
 
 def _check_training_data(train: Path, validation: Path, manifest_path: Path | None) -> None:
     for path in (train, validation):

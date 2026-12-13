@@ -35,7 +35,7 @@ python scripts/prepare_data.py \
   --audit
 ```
 
-`data/processed/manifest.json` và mỗi `data/processed/subsets/<k>/manifest.json` ghi provenance, `seed`, `max_train`, `train_filtering` (số mẫu `train` duy nhất bị loại khi bật `--filter-l4`), `split_counts`, `prepared_split_sha256` (`dev`/`test`) và mục `data_leakage_audit` (không chứa raw text). Toàn bộ JSONL được ghi với mã hóa UTF-8 và xuống dòng LF (`\n`) nhất quán giữa Windows và Linux.
+`data/processed/manifest.json` là manifest cha bất biến (không bị ghi đè sau khi tạo subset); khi dùng `--subset-sizes 1000 3000 5000` (bắt buộc kèm `--audit` và cấm `--allow-leakage`), danh mục liên kết subset và SHA-256 `manifest.json` được ghi vào `data/processed/subsets_index.json`, còn mỗi `data/processed/subsets/<k>/manifest.json` tham chiếu chính xác SHA-256 của manifest cha bất biến. Nếu dùng `--csv-dir` cục bộ và khai báo revision chính thức `1070c6b9b00830fad278f48d9797df9ae1c942ac`, cả ba CSV phải khớp SHA-256 chính thức; CSV tùy chỉnh bắt buộc dùng `--dataset` riêng và có `resolved_revision = null`. Toàn bộ JSONL được ghi với mã hóa UTF-8 và xuống dòng LF (`\n`) nhất quán giữa Windows và Linux.
 
 Không thay đổi schema, ý nghĩa trường hoặc membership của `dev`/`test` mà không có Issue, đánh giá tác động và cập nhật tài liệu. Output mặc định nằm tại `data/processed/` và không được commit.
 

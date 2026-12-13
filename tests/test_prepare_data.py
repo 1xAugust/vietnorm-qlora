@@ -213,8 +213,8 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
     out_a = tmp_path / "run_a"
     out_b = tmp_path / "run_b"
     args = [
+        "--dataset", "synthetic/local-vilexnorm",
         "--csv-dir", str(csv_dir),
-        "--revision", "1070c6b9b00830fad278f48d9797df9ae1c942ac",
         "--filter-l4",
         "--subset-sizes", "2", "4", "6",
         "--seed", "42",
@@ -223,8 +223,9 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
     assert prepare_data.main([*args, "--output-dir", str(out_a)]) == 0
     assert prepare_data.main([*args, "--output-dir", str(out_b)]) == 0
 
-    # Reproducibility: identical manifest & subset bytes across runs
+    # Reproducibility: identical manifest, subsets_index & subset bytes across runs
     assert (out_a / "manifest.json").read_bytes() == (out_b / "manifest.json").read_bytes()
+    assert (out_a / "subsets_index.json").read_bytes() == (out_b / "subsets_index.json").read_bytes()
     for k in ("2", "4", "6"):
         for fname in ("train.jsonl", "dev.jsonl", "test.jsonl", "manifest.json", "audit_report.json"):
             assert (out_a / "subsets" / k / fname).read_bytes() == (
@@ -236,6 +237,14 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
         assert b"\r\n" not in jsonl.read_bytes()
 
     parent_manifest = json.loads((out_a / "manifest.json").read_text(encoding="utf-8"))
+    parent_sha = hashlib.sha256((out_a / "manifest.json").read_bytes()).hexdigest()
+    subsets_index = json.loads((out_a / "subsets_index.json").read_text(encoding="utf-8"))
+    assert subsets_index["parent_manifest_sha256"] == parent_sha
+    assert parent_manifest["resolved_revision"] is None
+    assert parent_manifest["source_provenance"] == {
+        "mode": "local-csv-custom",
+        "verified_official_csv_sha256": False,
+    }
     assert parent_manifest["train_filtering"] == {
         "dev_rows_unchanged": 2,
         "near_duplicate_threshold": 0.85,
@@ -258,13 +267,17 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
     assert lines_4[:2] == lines_2
     assert lines_6[:4] == lines_4
 
-    # Parent dev/test untouched & identical across subsets; parent audit_report.json not overwritten
+    # Parent dev/test untouched & identical across subsets; parent_manifest_sha256 matches immutable manifest.json
     parent_report = json.loads((out_a / "audit_report.json").read_text(encoding="utf-8"))
     assert parent_report["split_sizes"]["train"] == 6
     for k in (2, 4, 6):
         sub_dir = out_a / "subsets" / str(k)
         assert (sub_dir / "dev.jsonl").read_bytes() == (out_a / "dev.jsonl").read_bytes()
         assert (sub_dir / "test.jsonl").read_bytes() == (out_a / "test.jsonl").read_bytes()
+        sub_manifest_bytes = (sub_dir / "manifest.json").read_bytes()
+        sub_manifest = json.loads(sub_manifest_bytes)
+        assert sub_manifest["parent_manifest"]["manifest_sha256"] == parent_sha
+        assert subsets_index["subsets"][str(k)]["manifest_sha256"] == hashlib.sha256(sub_manifest_bytes).hexdigest()
         sub_report = json.loads((sub_dir / "audit_report.json").read_text(encoding="utf-8"))
         assert sub_report["split_sizes"]["train"] == k
         training_gate.check_training_data(sub_dir / "train.jsonl", sub_dir / "dev.jsonl")
@@ -288,11 +301,68 @@ def test_subset_sizes_validation_rejects_invalid_and_oversized(tmp_path):
 
     for bad in (["0"], ["-1"], ["2", "2"], ["3", "1"]):
         with pytest.raises(SystemExit) as caught:
-            prepare_data.main(["--csv-dir", str(csv_dir), "--subset-sizes", *bad])
+            prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--subset-sizes", *bad])
         assert caught.value.code == 2
 
+    with pytest.raises(SystemExit) as caught:
+        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--subset-sizes", "1", "2"])
+    assert caught.value.code == 2
+
+    with pytest.raises(SystemExit) as caught:
+        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--allow-leakage", "--subset-sizes", "1", "2"])
+    assert caught.value.code == 2
+
     with pytest.raises(ValueError, match="exceeds available train rows"):
-        prepare_data.main(["--csv-dir", str(csv_dir), "--subset-sizes", "1", "3", "--output-dir", str(tmp_path / "o")])
+        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--subset-sizes", "1", "3", "--output-dir", str(tmp_path / "o")])
+
+
+def test_local_csv_refuses_official_revision_when_sha256_mismatches(tmp_path, monkeypatch):
+    csv_dir = tmp_path / "custom_csv"
+    _write_csv_dir(csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]})
+
+    # Arbitrary CSV claiming official revision must fail SHA-256 verification
+    with pytest.raises(ValueError, match="Local CSV SHA-256 mismatch"):
+        prepare_data.main([
+            "--csv-dir", str(csv_dir),
+            "--revision", prepare_data.OFFICIAL_REVISION,
+            "--output-dir", str(tmp_path / "out1"),
+        ])
+
+    # Arbitrary CSV omitting custom --dataset cannot masquerade as official ngxtnhi/ViLexNorm
+    with pytest.raises(ValueError, match="use a custom --dataset"):
+        prepare_data.main([
+            "--csv-dir", str(csv_dir),
+            "--output-dir", str(tmp_path / "out2"),
+        ])
+
+    # Custom --dataset claiming arbitrary unverified git SHA must fail
+    with pytest.raises(ValueError, match="cannot claim unverified commit revision"):
+        prepare_data.main([
+            "--dataset", "synthetic/custom",
+            "--csv-dir", str(csv_dir),
+            "--revision", "b" * 40,
+            "--output-dir", str(tmp_path / "out3"),
+        ])
+
+    # When all 3 CSVs match OFFICIAL_CSV_SHA256, official revision is resolved cleanly
+    fake_hashes = {
+        name: hashlib.sha256((csv_dir / f"{name}.csv").read_bytes()).hexdigest()
+        for name in ("train", "dev", "test")
+    }
+    monkeypatch.setattr(prepare_data, "OFFICIAL_CSV_SHA256", fake_hashes)
+    assert prepare_data.main([
+        "--csv-dir", str(csv_dir),
+        "--revision", prepare_data.OFFICIAL_REVISION,
+        "--output-dir", str(tmp_path / "out_ok"),
+        "--max-train", "0",
+        "--audit",
+    ]) == 0
+    m = json.loads((tmp_path / "out_ok" / "manifest.json").read_text(encoding="utf-8"))
+    assert m["resolved_revision"] == prepare_data.OFFICIAL_REVISION
+    assert m["source_provenance"] == {
+        "mode": "local-csv-official-verified",
+        "verified_official_csv_sha256": True,
+    }
 
 
 def test_ngxtnhi_github_loader_verifies_sha256_and_revision(tmp_path, monkeypatch):

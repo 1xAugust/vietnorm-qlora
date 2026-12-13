@@ -583,3 +583,20 @@ def test_forged_pass_with_nonzero_collisions_is_refused(data_dir, capsys):
         ),
     )
     assert_refused(train_args(data_dir), capsys, "exact_pair_duplicates")
+
+
+def test_inconsistent_split_sizes_or_collision_totals_are_refused(data_dir, capsys):
+    edit_manifest(
+        data_dir,
+        lambda m: m["data_leakage_audit"]["split_sizes"].update(train=999),
+    )
+    assert_refused(train_args(data_dir), capsys, "split_sizes")
+
+    edit_manifest(
+        data_dir,
+        lambda m: (
+            m["data_leakage_audit"]["split_sizes"].update(train=2),
+            m["data_leakage_audit"]["collision_totals"].update(cross_split_exact_original=1),
+        ),
+    )
+    assert_refused(train_args(data_dir), capsys, "collision_totals")

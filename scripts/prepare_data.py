@@ -18,11 +18,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-INSTRUCTION = (
-    "Chuẩn hóa văn bản tiếng Việt trên mạng xã hội: sửa viết tắt, teencode và lỗi chính tả "
-    "nhưng giữ nguyên ý nghĩa, tên riêng và phần đã đúng. "
-    "Chỉ trả về văn bản đã chuẩn hóa."
-)
+from vietnorm_qlora.prompt import SYSTEM_INSTRUCTION
+
+INSTRUCTION = SYSTEM_INSTRUCTION
 OFFICIAL_DATASET_ID = "ngxtnhi/ViLexNorm"
 OFFICIAL_REVISION = "1070c6b9b00830fad278f48d9797df9ae1c942ac"
 OFFICIAL_URL_TEMPLATE = "https://raw.githubusercontent.com/ngxtnhi/ViLexNorm/{revision}/data/{split}.csv"
@@ -93,6 +91,9 @@ def _parse_csv_bytes(
 
 def _load_official_local_csv(
     csv_dir: Path,
+    *,
+    dataset_id: str,
+    revision: str | None = None,
 ) -> tuple[dict[str, list[dict[str, str]]], dict[str, Any]]:
     import hashlib
 
@@ -109,9 +110,63 @@ def _load_official_local_csv(
         splits[name] = rows
         if not input_schema:
             input_schema = fieldnames
+
+    mismatches = [
+        name
+        for name in SPLIT_NAMES
+        if source_csv_sha256[name] != OFFICIAL_CSV_SHA256[name]
+    ]
+    matches_official = not mismatches
+
+    if revision is not None:
+        normalized_rev = revision.strip().lower()
+        if normalized_rev != OFFICIAL_REVISION:
+            raise ValueError(
+                f"Local CSV source cannot claim unverified commit revision {revision!r}; "
+                f"only official revision {OFFICIAL_REVISION!r} with matching SHA-256 checksums "
+                "is verifiable locally. Omit --revision and set a custom --dataset for local CSVs."
+            )
+        if not matches_official:
+            detail = ", ".join(
+                f"{name}.csv={source_csv_sha256[name]} (expected {OFFICIAL_CSV_SHA256[name]})"
+                for name in mismatches
+            )
+            raise ValueError(
+                f"Local CSV SHA-256 mismatch for official revision {OFFICIAL_REVISION}: {detail}."
+            )
+        if dataset_id != OFFICIAL_DATASET_ID:
+            raise ValueError(
+                f"Official revision {OFFICIAL_REVISION} requires --dataset {OFFICIAL_DATASET_ID!r}, "
+                f"got {dataset_id!r}."
+            )
+        resolved_revision: str | None = OFFICIAL_REVISION
+        provenance = {
+            "mode": "local-csv-official-verified",
+            "verified_official_csv_sha256": True,
+        }
+    elif matches_official and dataset_id == OFFICIAL_DATASET_ID:
+        resolved_revision = OFFICIAL_REVISION
+        provenance = {
+            "mode": "local-csv-official-verified",
+            "verified_official_csv_sha256": True,
+        }
+    else:
+        if dataset_id == OFFICIAL_DATASET_ID:
+            raise ValueError(
+                f"Local CSV SHA-256 does not match official {OFFICIAL_DATASET_ID} "
+                f"({OFFICIAL_REVISION}); use a custom --dataset identifier (without official "
+                "--revision) for custom or fixture CSVs."
+            )
+        resolved_revision = None
+        provenance = {
+            "mode": "local-csv-custom",
+            "verified_official_csv_sha256": False,
+        }
+
     meta = {
-        "source_mode": "local-csv",
-        "resolved_revision": None,
+        "source_mode": provenance["mode"],
+        "source_provenance": provenance,
+        "resolved_revision": resolved_revision,
         "fingerprint": None,
         "input_schema": input_schema,
         "unique_type_values": list(SPLIT_NAMES),
@@ -267,6 +322,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.error("--max-train must be nonnegative")
     if args.allow_leakage and not args.audit:
         p.error("--allow-leakage requires --audit")
+    if args.subset_sizes is not None and not args.audit:
+        p.error("--subset-sizes requires --audit")
+    if args.subset_sizes is not None and args.allow_leakage:
+        p.error("--subset-sizes cannot be used with --allow-leakage")
 
     subset_sizes: list[int] | None = None
     if args.subset_sizes is not None:
@@ -302,9 +361,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if source_mode == "local-csv":
         if args.csv_dir is None:
             p.error("--source local-csv requires --csv-dir")
-        raw_splits, source_meta = _load_official_local_csv(args.csv_dir)
-        if args.revision and _FULL_SHA_RE.fullmatch(args.revision):
-            source_meta["resolved_revision"] = args.revision.lower()
+        raw_splits, source_meta = _load_official_local_csv(
+            args.csv_dir, dataset_id=args.dataset, revision=args.revision
+        )
     elif source_mode == "ngxtnhi":
         if not args.revision:
             p.error(f"--revision (full 40-char commit SHA, e.g. {OFFICIAL_REVISION}) is required")
@@ -403,8 +462,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "split_counts": parent_split_counts,
         "prepared_split_sha256": {name: parent_sha256[name] for name in HELD_OUT_SPLITS},
     }
+    if "source_provenance" in source_meta:
+        parent_manifest["source_provenance"] = source_meta["source_provenance"]
     if "source_csv_sha256" in source_meta:
         parent_manifest["source_csv_sha256"] = source_meta["source_csv_sha256"]
+    if subset_sizes is not None:
+        parent_manifest["subset_sizes"] = subset_sizes
     if filter_summary is not None:
         parent_manifest["train_filtering"] = filter_summary
     if parent_report is not None:
@@ -417,6 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _write_json_lf(manifest_path, parent_manifest)
 
     if subset_sizes is not None:
+        # Keep manifest.json immutable once hashed so child manifest_sha256 always matches disk bytes.
         parent_manifest_sha256 = sha256_file(manifest_path)
         dev_bytes = (args.output_dir / "dev.jsonl").read_bytes()
         test_bytes = (args.output_dir / "test.jsonl").read_bytes()
@@ -428,6 +492,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             (sub_dir / "dev.jsonl").write_bytes(dev_bytes)
             (sub_dir / "test.jsonl").write_bytes(test_bytes)
             sub_sha256 = {name: sha256_file(sub_dir / f"{name}.jsonl") for name in SPLIT_NAMES}
+            sub_report = subset_reports[size]
+            if sub_report["has_leakage"]:
+                raise ValueError(f"Refusing to emit failed subset {size}")
             sub_manifest: dict[str, Any] = {
                 "dataset_identifier": args.dataset,
                 "requested_revision": args.revision,
@@ -444,6 +511,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 },
                 "prepared_split_sha256": {name: parent_sha256[name] for name in HELD_OUT_SPLITS},
                 "parent_manifest": {
+                    "manifest_file": "../../manifest.json",
                     "manifest_sha256": parent_manifest_sha256,
                     "split_counts": parent_split_counts,
                 },
@@ -455,17 +523,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                         subset_sizes[idx + 1] if idx + 1 < len(subset_sizes) else None
                     ),
                 },
+                "data_leakage_audit": manifest_audit_entry(
+                    sub_report, "split_files", sub_sha256
+                ),
             }
+            if "source_provenance" in source_meta:
+                sub_manifest["source_provenance"] = source_meta["source_provenance"]
             if "source_csv_sha256" in source_meta:
                 sub_manifest["source_csv_sha256"] = source_meta["source_csv_sha256"]
             if filter_summary is not None:
                 sub_manifest["train_filtering"] = filter_summary
-            if size in subset_reports:
-                sub_report = subset_reports[size]
-                sub_manifest["data_leakage_audit"] = manifest_audit_entry(
-                    sub_report, "split_files", sub_sha256
-                )
-                _write_json_lf(sub_dir / "audit_report.json", sub_report)
+            _write_json_lf(sub_dir / "audit_report.json", sub_report)
             sub_manifest_path = sub_dir / "manifest.json"
             _write_json_lf(sub_manifest_path, sub_manifest)
             subsets_meta[str(size)] = {
@@ -473,14 +541,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "relative_dir": f"subsets/{size}",
                 "train_sha256": sub_sha256["train"],
                 "manifest_sha256": sha256_file(sub_manifest_path),
-                "audit_status": (
-                    subset_reports[size]["status"] if size in subset_reports else None
-                ),
+                "audit_status": sub_report["status"],
             }
             print(f"subset {size}: -> {sub_dir}")
-        parent_manifest["subset_sizes"] = subset_sizes
-        parent_manifest["subsets"] = subsets_meta
-        _write_json_lf(manifest_path, parent_manifest)
+        subsets_index = {
+            "parent_manifest_file": "manifest.json",
+            "parent_manifest_sha256": parent_manifest_sha256,
+            "subset_sizes": subset_sizes,
+            "subsets": subsets_meta,
+        }
+        _write_json_lf(args.output_dir / "subsets_index.json", subsets_index)
 
     print(f"manifest: {manifest_path}")
     print("Reminder: output split membership follows original ViLexNorm splits. Do not tune on test.")

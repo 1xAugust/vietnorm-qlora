@@ -32,9 +32,11 @@ def smoke_data_dir(tmp_path, monkeypatch):
 def _install_smoke_trainer_stack(
     monkeypatch,
     *,
-    train_loss: float = 1.25,
-    eval_loss: float = 1.15,
-    global_step: int = 2,
+    train_loss: object = 1.25,
+    eval_loss: object = 1.15,
+    global_step: object = 2,
+    omit_eval_key: bool = False,
+    log_history: list[dict[str, object]] | None = None,
 ):
     fake_mods = _make_valid_modules(cuda_available=True)
     fake_mods["torch"].version = types.SimpleNamespace(cuda="12.6")
@@ -76,14 +78,17 @@ def _install_smoke_trainer_stack(
 
         def _evaluate():
             captured["eval_called"] = True
-            return {"eval_loss": eval_loss}
+            return {} if omit_eval_key else {"eval_loss": eval_loss}
 
         def _save_model(out):
             (Path(out) / "adapter_config.json").write_text("{}", encoding="utf-8")
 
         return types.SimpleNamespace(
             model=model,
-            state=types.SimpleNamespace(global_step=global_step),
+            state=types.SimpleNamespace(
+                global_step=global_step,
+                log_history=log_history if log_history is not None else [],
+            ),
             train=_train,
             evaluate=_evaluate,
             save_model=_save_model,
@@ -106,7 +111,9 @@ def test_invalid_max_steps_rejected(smoke_data_dir, bad_steps):
     assert caught.value.code == 2
 
 
-def test_default_max_steps_preserves_epoch_defaults(smoke_data_dir, tmp_path, monkeypatch):
+def test_default_max_steps_preserves_epoch_defaults_and_skips_extra_eval(
+    smoke_data_dir, tmp_path, monkeypatch
+):
     captured = _install_smoke_trainer_stack(monkeypatch, global_step=10)
     runs_root = tmp_path / "runs"
     rc = train_qlora.main(
@@ -114,19 +121,26 @@ def test_default_max_steps_preserves_epoch_defaults(smoke_data_dir, tmp_path, mo
     )
     assert rc == 0
     assert "max_steps" not in captured["sft_config"]
+    assert "logging_nan_inf_filter" not in captured["sft_config"]
+    assert captured["eval_called"] is False
     manifest = json.loads(
         (runs_root / "default-epochs" / "run_manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["smoke_run"] is False
     assert manifest["hyperparameters"]["max_steps"] == -1
     assert manifest["hyperparameters"]["num_train_epochs"] == 2
+    assert manifest["timing"]["eval_seconds"] is None
 
 
-def test_smoke_max_steps_runs_dev_eval_and_records_finite_metrics(
+def test_smoke_max_steps_runs_dev_eval_disables_nan_filter_and_records_metrics(
     smoke_data_dir, tmp_path, monkeypatch
 ):
     captured = _install_smoke_trainer_stack(
-        monkeypatch, train_loss=1.42, eval_loss=1.31, global_step=2
+        monkeypatch,
+        train_loss=1.42,
+        eval_loss=1.31,
+        global_step=2,
+        log_history=[{"loss": 1.5, "step": 1}, {"loss": 1.34, "step": 2}],
     )
     runs_root = tmp_path / "runs"
     rc = train_qlora.main(
@@ -142,6 +156,7 @@ def test_smoke_max_steps_runs_dev_eval_and_records_finite_metrics(
     )
     assert rc == 0
     assert captured["sft_config"]["max_steps"] == 2
+    assert captured["sft_config"]["logging_nan_inf_filter"] is False
     assert captured["eval_called"] is True
     manifest = json.loads(
         (runs_root / "smoke-2-steps" / "run_manifest.json").read_text(encoding="utf-8")
@@ -149,6 +164,7 @@ def test_smoke_max_steps_runs_dev_eval_and_records_finite_metrics(
     assert manifest["status"] == "success"
     assert manifest["smoke_run"] is True
     assert manifest["hyperparameters"]["max_steps"] == 2
+    assert manifest["hyperparameters"]["logging_nan_inf_filter"] is False
     assert manifest["training_metrics"] == {
         "actual_steps": 2,
         "eval_loss": 1.31,
@@ -159,15 +175,28 @@ def test_smoke_max_steps_runs_dev_eval_and_records_finite_metrics(
 
 
 @pytest.mark.parametrize(
-    ("train_loss", "eval_loss"),
-    [(float("nan"), 1.0), (1.0, float("inf"))],
+    ("train_loss", "eval_loss", "omit_eval_key"),
+    [
+        (float("nan"), 1.0, False),
+        (1.0, float("inf"), False),
+        (None, 1.0, False),
+        (1.0, None, False),
+        (1.0, 1.0, True),
+        (True, 1.0, False),
+    ],
 )
-def test_non_finite_smoke_loss_fails_and_records_status(
-    smoke_data_dir, tmp_path, monkeypatch, train_loss, eval_loss
+def test_missing_or_non_finite_smoke_loss_fails_and_records_status(
+    smoke_data_dir, tmp_path, monkeypatch, train_loss, eval_loss, omit_eval_key
 ):
-    _install_smoke_trainer_stack(monkeypatch, train_loss=train_loss, eval_loss=eval_loss)
+    _install_smoke_trainer_stack(
+        monkeypatch,
+        train_loss=train_loss,
+        eval_loss=eval_loss,
+        global_step=2,
+        omit_eval_key=omit_eval_key,
+    )
     runs_root = tmp_path / "runs"
-    with pytest.raises(RuntimeError, match="Non-finite loss"):
+    with pytest.raises(RuntimeError, match="requires finite numeric train_loss"):
         train_qlora.main(
             train_args(
                 smoke_data_dir,
@@ -181,6 +210,60 @@ def test_non_finite_smoke_loss_fails_and_records_status(
         )
     manifest = json.loads(
         (runs_root / "bad-loss" / "run_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+    assert manifest["training_metrics"]["losses_finite"] is False
+
+
+@pytest.mark.parametrize("bad_step", [1, 3, None, True])
+def test_smoke_run_requires_exact_actual_steps_match(
+    smoke_data_dir, tmp_path, monkeypatch, bad_step
+):
+    _install_smoke_trainer_stack(
+        monkeypatch, train_loss=1.2, eval_loss=1.1, global_step=bad_step
+    )
+    runs_root = tmp_path / "runs"
+    with pytest.raises(RuntimeError, match="actual_steps=2"):
+        train_qlora.main(
+            train_args(
+                smoke_data_dir,
+                "--out",
+                str(runs_root),
+                "--run-id",
+                "bad-step",
+                "--max-steps",
+                "2",
+            )
+        )
+    manifest = json.loads(
+        (runs_root / "bad-step" / "run_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+
+
+def test_smoke_run_catches_non_finite_log_history_loss(smoke_data_dir, tmp_path, monkeypatch):
+    _install_smoke_trainer_stack(
+        monkeypatch,
+        train_loss=1.2,
+        eval_loss=1.1,
+        global_step=2,
+        log_history=[{"loss": float("nan"), "step": 1}, {"loss": 1.2, "step": 2}],
+    )
+    runs_root = tmp_path / "runs"
+    with pytest.raises(RuntimeError, match="requires finite numeric train_loss"):
+        train_qlora.main(
+            train_args(
+                smoke_data_dir,
+                "--out",
+                str(runs_root),
+                "--run-id",
+                "bad-hist",
+                "--max-steps",
+                "2",
+            )
+        )
+    manifest = json.loads(
+        (runs_root / "bad-hist" / "run_manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["status"] == "failed"
     assert manifest["training_metrics"]["losses_finite"] is False

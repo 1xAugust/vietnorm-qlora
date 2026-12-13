@@ -96,6 +96,7 @@ def _make_valid_modules(*, cuda_available: bool = True, legacy_trl: bool = False
             save_strategy="epoch",
             eval_strategy="epoch",
             logging_steps=10,
+            logging_nan_inf_filter=True,
             max_steps=-1,
             report_to="none",
             seed=42,

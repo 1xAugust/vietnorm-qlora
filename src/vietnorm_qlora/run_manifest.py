@@ -526,6 +526,7 @@ class RunManifestTracker:
         quantization_config: dict[str, Any],
         lora_config: dict[str, Any],
         environment: dict[str, Any],
+        smoke_run: bool = False,
     ) -> None:
         self.manifest_path = run_dir / "run_manifest.json"
         self.run_dir = run_dir
@@ -536,6 +537,7 @@ class RunManifestTracker:
             "run_id": run_id,
             "run_dir_name": run_dir.name,
             "status": "running",
+            "smoke_run": smoke_run,
             "command_sanitized": sanitize_cli_argv(command_argv),
             "git": collect_git_metadata(repo_root),
             "model": {
@@ -562,12 +564,19 @@ class RunManifestTracker:
                 "parameter_storage_bytes": None,
                 "count_method": None,
             },
+            "training_metrics": {
+                "actual_steps": None,
+                "train_loss": None,
+                "eval_loss": None,
+                "losses_finite": None,
+            },
             "timing": {
                 "started_at": utc_now_iso(),
                 "ended_at": None,
                 "total_run_seconds": None,
                 "model_load_seconds": None,
                 "train_seconds": None,
+                "eval_seconds": None,
                 "save_seconds": None,
             },
             "memory": build_memory_summary(
@@ -590,6 +599,22 @@ class RunManifestTracker:
 
     def set_stage_timing(self, field: str, seconds: float) -> None:
         self.payload["timing"][field] = round(seconds, 3)
+
+    def set_training_metrics(
+        self,
+        *,
+        actual_steps: int | None,
+        train_loss: float | None,
+        eval_loss: float | None,
+        losses_finite: bool | None,
+    ) -> None:
+        self.payload["training_metrics"] = {
+            "actual_steps": actual_steps,
+            "train_loss": train_loss,
+            "eval_loss": eval_loss,
+            "losses_finite": losses_finite,
+        }
+        atomic_write_json(self.manifest_path, self.payload)
 
     def update_model_and_params(
         self,

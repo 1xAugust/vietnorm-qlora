@@ -77,8 +77,10 @@ Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp ph
 
 ```bash
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight --preflight-out outputs/preflight_report.json
-python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --model-revision 989aa7980e4cf806f80c7fef2b1adb7bc71aa306 --out outputs/qwen15b-qlora --run-id smoke-01
+python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --model-revision 989aa7980e4cf806f80c7fef2b1adb7bc71aa306 --out outputs/qwen15b-qlora --run-id smoke-01 --max-steps 2
 ```
+
+Cờ `--max-steps` mặc định `-1` (giữ nguyên mọi thiết lập epoch mặc định); khi truyền số nguyên dương (ví dụ `--max-steps 2`), script chạy chế độ smoke test (`smoke_run=true`), bắt buộc chạy ít nhất một bước `evaluate()` trên `dev`, kiểm tra loss hữu hạn và ghi số bước thực tế vào `run_manifest.json`. Kết quả smoke test chỉ xác minh kỹ thuật, không dùng làm benchmark hay chạm `test`.
 
 Mỗi run cấp phát độc quyền một thư mục riêng (`<out>/<run_id>/`) kèm `run_manifest.json` (ghi commit SHA, cấu hình, SHA-256 manifest/split, package versions, GPU/VRAM theo từng phạm vi toàn run vs quá trình training, tham số logic qua `get_nb_trainable_parameters` tách biệt với kích thước lưu trữ 4-bit, `total_run_seconds`/`model_load_seconds`/`train_seconds`/`save_seconds`, checksum artifact và trạng thái `running`/`success`/`failed`/`interrupted`). Flag `--preflight-out` lưu tách biệt báo cáo preflight (kể cả khi FAIL) mà không ghi đè hay tạo checkpoint khi data gate từ chối. Script từ chối symlink/ghi đè thư mục run đã có dữ liệu và không lưu raw dataset text hay token/secrets vào manifest. Không commit checkpoint, adapter hoặc predictions chứa corpus hạn chế lên Git.
 

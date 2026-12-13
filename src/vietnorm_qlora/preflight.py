@@ -66,6 +66,7 @@ REQUIRED_SFT_CONFIG_PARAMS = (
     "save_strategy",
     "eval_strategy",
     "logging_steps",
+    "max_steps",
     "report_to",
     "seed",
 )

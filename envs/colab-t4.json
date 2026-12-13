@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "target_platform": "Google Colab NVIDIA T4 (16 GB VRAM, Turing Compute Capability 7.5)",
+  "verified_on_colab_t4": false,
+  "python_requires": ">=3.10,<3.13",
+  "cuda_target": "12.4 / 12.6 / 12.8",
+  "base_model": {
+    "identifier": "Qwen/Qwen2.5-1.5B-Instruct",
+    "recommended_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "packages": {
+    "torch": "2.8.0",
+    "transformers": "4.57.6",
+    "trl": "0.29.1",
+    "peft": "0.18.1",
+    "accelerate": "1.10.1",
+    "bitsandbytes": "0.49.2",
+    "datasets": "4.8.5",
+    "sentencepiece": "0.2.1"
+  },
+  "notes": [
+    "CPU development and CI require only standard library + dev tools (pytest, ruff); do not install GPU training packages into the CPU environment.",
+    "T4 lacks native bfloat16 Tensor Cores; keep bnb_4bit_compute_dtype=float16 and fp16=True, bf16=False.",
+    "transformers==4.57.6 and trl==0.29.1 match SFTConfig(max_length=512, completion_only_loss=True) and SFTTrainer(processing_class=...) without requiring Python>=3.11 or transformers 5.x."
+  ]
+}

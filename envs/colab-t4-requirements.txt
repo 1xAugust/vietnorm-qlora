@@ -1,0 +1,14 @@
+# Reference QLoRA environment for Google Colab NVIDIA T4 (Python 3.10-3.12, CUDA 12.x).
+# NOT YET verified end-to-end on a live Colab T4 runtime.
+# Keep separate from the CPU-only dev/CI environment (pip install -e '.[dev]').
+# On Colab, if torch is already preinstalled with CUDA support in [2.5, 2.10),
+# verify torch.cuda.is_available() rather than forcing a conflicting torch reinstall.
+torch==2.8.0
+transformers==4.57.6
+trl==0.29.1
+peft==0.18.1
+accelerate==1.10.1
+bitsandbytes==0.49.2
+datasets==4.8.5
+sentencepiece==0.2.1
+huggingface-hub>=0.34.0,<1.0

@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from vietnorm_qlora.preflight import run_preflight
 from vietnorm_qlora.training_gate import TrainingDataError, check_training_data
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
+    p.add_argument(
+        "--model-revision",
+        help="Optional Hugging Face model commit SHA to pin base model and tokenizer",
+    )
     p.add_argument("--train", required=True, help="Audited train split (local JSONL file)")
     p.add_argument("--validation", required=True, help="Audited dev split (local JSONL file)")
     p.add_argument(
@@ -21,9 +27,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p.add_argument("--out", default="outputs/qwen15b-qlora")
     p.add_argument("--epochs", type=float, default=2)
+    p.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Run offline data-gate, package/API, CUDA and disk checks without downloading model",
+    )
     args = p.parse_args(argv)
 
     train_path, validation_path = Path(args.train), Path(args.validation)
+    if args.preflight:
+        code, report = run_preflight(
+            train_path,
+            validation_path,
+            manifest_path=args.manifest,
+            out_dir=Path(args.out),
+            model_id=args.model,
+            model_revision=args.model_revision,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if code != 0:
+            for err in report["errors"]:
+                print(f"Preflight error: {err}", file=sys.stderr)
+            if report.get("data_gate") == "FAIL":
+                print(
+                    "Audit the files first: python scripts/audit_data.py --data-dir <dir> "
+                    "--update-manifest (it must report PASS)",
+                    file=sys.stderr,
+                )
+        return code
+
     # Must stay before the GPU imports: unaudited data never reaches model loading.
     try:
         check_training_data(train_path, validation_path, args.manifest)
@@ -59,11 +91,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         bnb_4bit_use_double_quant=True,
         bnb_4bit_compute_dtype=torch.float16,
     )
+    rev_kwargs = {"revision": args.model_revision} if args.model_revision else {}
     model = AutoModelForCausalLM.from_pretrained(
-        args.model, quantization_config=cfg, device_map="auto"
+        args.model, quantization_config=cfg, device_map="auto", **rev_kwargs
     )
     model.config.use_cache = False
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    tokenizer = AutoTokenizer.from_pretrained(args.model, **rev_kwargs)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 

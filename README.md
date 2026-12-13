@@ -77,8 +77,10 @@ Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp ph
 
 ```bash
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight
-python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --model-revision 989aa7980e4cf806f80c7fef2b1adb7bc71aa306 --out outputs/qwen15b-qlora
+python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --model-revision 989aa7980e4cf806f80c7fef2b1adb7bc71aa306 --out outputs/qwen15b-qlora --run-id smoke-01
 ```
+
+Mỗi run ghi đầu ra vào một thư mục riêng (`<out>/<run_id>/`) kèm `run_manifest.json` (ghi commit SHA, cấu hình, SHA-256 manifest/split, package versions, GPU/VRAM, số tham số trainable, wall time, checksum artifact và trạng thái `running`/`success`/`failed`/`interrupted`). Script từ chối ghi đè thư mục run đã có dữ liệu và khử token/secrets khỏi manifest. Không commit checkpoint, adapter hoặc predictions chứa corpus hạn chế lên Git.
 
 Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` hoặc `PASS_WITH_WARNINGS` khớp chính sách `l4-v1` và SHA-256 của file train và dev, với dev/test đúng bản do `prepare_data.py` ghi và threshold near-duplicate không quá `0.85`. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
 

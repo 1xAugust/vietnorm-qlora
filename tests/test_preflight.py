@@ -250,7 +250,7 @@ def test_preflight_flags_truncation_risk_without_leaking_text(tmp_path, monkeypa
     assert secret_word not in json.dumps(report, ensure_ascii=False)
 
 
-def test_model_revision_is_forwarded_without_changing_defaults(audited_dir, monkeypatch):
+def test_model_revision_is_forwarded_without_changing_defaults(audited_dir, tmp_path, monkeypatch):
     fake_mods = _make_valid_modules(cuda_available=True)
     captured = {}
 
@@ -282,12 +282,27 @@ def test_model_revision_is_forwarded_without_changing_defaults(audited_dir, monk
         monkeypatch.setitem(sys.modules, name, mod)
 
     rev = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
-    assert train_qlora.main(train_args(audited_dir, "--model-revision", rev)) == 0
+    runs_out = tmp_path / "runs_out"
+    assert (
+        train_qlora.main(
+            train_args(
+                audited_dir,
+                "--out",
+                str(runs_out),
+                "--run-id",
+                "rev-check",
+                "--model-revision",
+                rev,
+            )
+        )
+        == 0
+    )
     assert captured["model"][0] == "Qwen/Qwen2.5-1.5B-Instruct"
     assert captured["model"][1]["revision"] == rev
     assert captured["tok"][1]["revision"] == rev
     assert captured["sft_cfg"]["max_length"] == 512
     assert captured["sft_cfg"]["completion_only_loss"] is True
+    assert captured["sft_cfg"]["output_dir"] == str(runs_out / "rev-check")
     assert captured["lora_cfg"]["r"] == 16
 
 

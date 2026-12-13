@@ -10,7 +10,7 @@ import pytest
 
 from scripts import audit_data, prepare_data
 from tests.test_prepare_data import FakeDataset, install_fake_datasets
-from vietnorm_qlora import cli
+from vietnorm_qlora import cli, training_gate
 from vietnorm_qlora.audit import (
     NearDuplicateConfig,
     _find_near_duplicate_pairs,
@@ -22,10 +22,11 @@ from vietnorm_qlora.audit import (
     canonicalize,
     load_split_rows,
     parse_jsonl_row,
-    validate_threshold,
     sha256_file,
+    validate_threshold,
 )
 from vietnorm_qlora.evaluation import edit_distance
+from vietnorm_qlora.prompt import SYSTEM_INSTRUCTION
 
 
 def _brute_force_oracle_internal(strings: list[str], threshold: float) -> int:
@@ -187,7 +188,7 @@ def test_parse_jsonl_row_formats(tmp_path):
     # SFT schema
     sft_row = {
         "prompt": [
-            {"role": "system", "content": "Instruction"},
+            {"role": "system", "content": SYSTEM_INSTRUCTION},
             {"role": "user", "content": "mik bt"},
         ],
         "completion": [{"role": "assistant", "content": "Mình biết."}],
@@ -610,3 +611,132 @@ def test_manifest_audit_from_files_records_its_scope(tmp_path):
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["data_leakage_audit"]["audit_scope"] == "split_files"
     assert manifest["data_leakage_audit"]["split_sizes"] == {"train": 1, "dev": 1, "test": 1}
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        # Hybrid schema: raw fields alongside SFT fields (known Finding F1 / C)
+        {
+            "original": "clean train",
+            "normalized": "clean train",
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "leaked test"},
+            ],
+            "completion": [{"role": "assistant", "content": "leaked target"}],
+        },
+        # Multi-turn prompt
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "reply"},
+                {"role": "user", "content": "second leaked"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Multi-turn completion
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [
+                {"role": "assistant", "content": "out1"},
+                {"role": "assistant", "content": "out2"},
+            ],
+        },
+        # Wrong system instruction
+        {
+            "prompt": [
+                {"role": "system", "content": "tampered instruction with leaked test"},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Missing system role
+        {
+            "prompt": [
+                {"role": "user", "content": "a"},
+                {"role": "user", "content": "b"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Extra message field
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in", "extra": "x"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+        },
+        # Extra top-level field or alternative SFT column
+        {
+            "prompt": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": "in"},
+            ],
+            "completion": [{"role": "assistant", "content": "out"}],
+            "messages": [{"role": "user", "content": "leaked"}],
+        },
+        {"original": "a", "normalized": "b", "text": "leaked"},
+        {"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]},
+    ],
+)
+def test_audit_rejects_hybrid_multiturn_and_nonstandard_sft_rows(tmp_path, capsys, bad_row):
+    with pytest.raises(ValueError):
+        parse_jsonl_row(bad_row)
+
+    (tmp_path / "train.jsonl").write_text(
+        json.dumps(bad_row, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    for name in ("dev", "test"):
+        (tmp_path / f"{name}.jsonl").write_text(
+            json.dumps(prepare_data.format_example({"original": f"{name} a", "normalized": f"{name} b"})) + "\n",
+            encoding="utf-8",
+        )
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(prepared_hashes(tmp_path)), encoding="utf-8"
+    )
+    assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 2
+    err = capsys.readouterr().err
+    assert "leaked" not in err
+    assert not (tmp_path / "audit_report.json").exists()
+    assert "data_leakage_audit" not in json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+
+
+def test_load_split_rows_rejects_mixed_raw_and_sft_rows(tmp_path):
+    path = tmp_path / "mixed.jsonl"
+    rows = [
+        {"original": "a", "normalized": "b"},
+        prepare_data.format_example({"original": "c", "normalized": "d"}),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="mixes"):
+        load_split_rows(path)
+
+
+def test_prepare_data_output_matches_strict_sft_audit_and_training_gate(tmp_path, monkeypatch):
+    rows = [
+        {"original": "mik ko bt", "normalized": "mình không biết", "type": "train"},
+        {"original": "hom nay di hoc", "normalized": "hôm nay đi học", "type": "dev"},
+        {"original": "ngay mai thi", "normalized": "ngày mai thi", "type": "test"},
+    ]
+    install_fake_datasets(monkeypatch, FakeDataset(rows))
+    assert prepare_data.main(["--output-dir", str(tmp_path), "--audit"]) == 0
+    assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 0
+    for split_name in ("train", "dev", "test"):
+        raw_sft = [
+            json.loads(line)
+            for line in (tmp_path / f"{split_name}.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        audited = load_split_rows(tmp_path / f"{split_name}.jsonl")
+        assert audited == [
+            {
+                "original": item["prompt"][1]["content"],
+                "normalized": item["completion"][0]["content"],
+            }
+            for item in raw_sft
+        ]
+    training_gate.check_training_data(tmp_path / "train.jsonl", tmp_path / "dev.jsonl")

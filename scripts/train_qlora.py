@@ -10,6 +10,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from vietnorm_qlora.dtype_guard import ensure_fp16_compatible_trainable_dtypes
 from vietnorm_qlora.preflight import TRAIN_PACKAGES, run_preflight
 from vietnorm_qlora.run_manifest import (
     RunManifestTracker,
@@ -307,10 +308,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         tracker.set_stage_timing("model_load_seconds", time.monotonic() - t_load_0)
         tracked_model = getattr(trainer, "model", model)
+        tracker.stage = "adapter_dtype_check"
+        if getattr(trainer, "optimizer", None) is not None:
+            raise RuntimeError(
+                "Optimizer already initialized before trainable adapter dtype verification."
+            )
+        dtype_summary = ensure_fp16_compatible_trainable_dtypes(
+            tracked_model,
+            torch,
+            fp16=bool(hyperparameters["fp16"]),
+            bf16=bool(hyperparameters["bf16"]),
+        )
         tracker.update_model_and_params(
             resolved_model_revision=resolve_hf_revision(model, args.model_revision),
             tokenizer_revision=resolve_hf_revision(tokenizer, args.model_revision),
             parameter_counts=collect_parameter_counts(tracked_model),
+            parameter_dtypes=dtype_summary,
         )
 
         pre_a, pre_r = read_cuda_peak_pair(torch)

@@ -1,0 +1,64 @@
+{
+  "schema_version": "1",
+  "issue": 14,
+  "status": "pre_registered_before_issue_12_test",
+  "benchmark_manifest_path": "benchmarks/v1-l4/benchmark_manifest.json",
+  "benchmark_manifest_sha256": "9FA52B94BCDC40531A6B1561C47D86BA602438557915E31EE7FDF83C8758778F",
+  "base_model": {
+    "identifier": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "data": {
+    "dataset_identifier": "ngxtnhi/ViLexNorm",
+    "dataset_revision": "1070c6b9b00830fad278f48d9797df9ae1c942ac",
+    "audit_policy_version": "l4-v1",
+    "subset_sizes": [1000, 3000, 5000],
+    "seed": 42,
+    "dev_count": 1050,
+    "test_count": 1045
+  },
+  "qlora": {
+    "load_in_4bit": true,
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "bnb_4bit_compute_dtype": "float16",
+    "r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "target_modules": "all-linear",
+    "bias": "none",
+    "task_type": "CAUSAL_LM"
+  },
+  "training": {
+    "num_train_epochs": 2,
+    "per_device_train_batch_size": 1,
+    "per_device_eval_batch_size": 1,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0001,
+    "fp16": true,
+    "bf16": false,
+    "max_length": 512,
+    "completion_only_loss": true,
+    "gradient_checkpointing": true,
+    "save_strategy": "epoch",
+    "eval_strategy": "epoch",
+    "seed": 42
+  },
+  "inference_contract": {
+    "contract_version": "1",
+    "apply_chat_template": true,
+    "add_generation_prompt": true,
+    "tokenize_add_special_tokens": false,
+    "padding_side": "left",
+    "do_sample": false,
+    "num_beams": 1,
+    "max_new_tokens": 256,
+    "repetition_penalty": 1.0,
+    "preserve_model_eos_token_id": true
+  },
+  "checkpoint_selection_rule": {
+    "selection_split": "dev",
+    "forbid_test_tuning": true,
+    "rule": "Select hyperparameters and final checkpoint strictly on dev (eval loss, dev ERR, and dev CER); evaluate each chosen 1k/3k/5k checkpoint once on held-out test using the shared v1-l4 inference contract without modifying #14 settings from #12 or #15 test outcomes."
+  }
+}

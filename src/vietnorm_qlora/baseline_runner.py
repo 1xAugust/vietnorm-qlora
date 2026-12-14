@@ -17,8 +17,15 @@ from .benchmark_protocol import (
     _sha256_canonical,
     evaluate_against_protocol,
 )
+from .inference import (
+    SUPPORTED_PRECISIONS,
+    build_generation_kwargs,
+    build_quant_config,
+    generate_normalization_batch,
+    prepare_tokenizer_for_inference,
+    resolve_generation_contract,
+)
 from .preflight import TRAIN_PACKAGES
-from .prompt import SYSTEM_INSTRUCTION
 from .run_manifest import (
     atomic_write_json,
     collect_cuda_device_info,
@@ -33,28 +40,27 @@ from .run_manifest import (
     utc_now_iso,
 )
 
-SUPPORTED_PRECISIONS = ("nf4", "fp16")
+__all__ = [
+    "SUPPORTED_PRECISIONS",
+    "build_generation_kwargs",
+    "run_untuned_qwen_baseline",
+]
+
+_CORE_RESUME_PACKAGES = (
+    "torch",
+    "transformers",
+    "accelerate",
+    "bitsandbytes",
+    "peft",
+    "datasets",
+    "trl",
+)
 
 
-def build_generation_kwargs(
-    generation_params: dict[str, Any],
-    tokenizer: Any,
-) -> dict[str, Any]:
-    """Translate locked benchmark generation_params into Transformers model.generate kwargs."""
-    kwargs: dict[str, Any] = {
-        "max_new_tokens": int(generation_params["max_new_tokens"]),
-        "do_sample": bool(generation_params["do_sample"]),
-        "num_beams": int(generation_params["num_beams"]),
-        "repetition_penalty": float(generation_params["repetition_penalty"]),
-        "pad_token_id": getattr(tokenizer, "pad_token_id", None),
-        "eos_token_id": getattr(tokenizer, "eos_token_id", None),
-    }
-    if kwargs["do_sample"]:
-        if generation_params.get("temperature") is not None:
-            kwargs["temperature"] = float(generation_params["temperature"])
-        if generation_params.get("top_p") is not None:
-            kwargs["top_p"] = float(generation_params["top_p"])
-    return kwargs
+def _sum_opt_seconds(a: float | None, b: float | None) -> float | None:
+    if a is None and b is None:
+        return None
+    return round(float(a or 0.0) + float(b or 0.0), 3)
 
 
 def _validate_resumed_predictions(
@@ -80,7 +86,9 @@ def _validate_resumed_predictions(
                     f"Corrupted JSON line {line_idx} in resumed predictions file: {predictions_path}"
                 ) from None
             if not isinstance(row, dict):
-                raise BenchmarkProtocolError(f"Resumed prediction line {line_idx} is not a JSON object.")
+                raise BenchmarkProtocolError(
+                    f"Resumed prediction line {line_idx} is not a JSON object."
+                )
             for key in ("id", "original", "normalized", "prediction"):
                 if key not in row or type(row[key]) is not str:
                     raise BenchmarkProtocolError(
@@ -107,25 +115,81 @@ def _validate_resumed_predictions(
     return seen
 
 
+def _verify_resume_git(existing_git: Any, current_git: dict[str, Any]) -> None:
+    if not isinstance(existing_git, dict):
+        raise BenchmarkProtocolError("Cannot resume baseline run: missing git provenance in manifest.")
+    if (
+        existing_git.get("commit_sha") != current_git.get("commit_sha")
+        or existing_git.get("dirty") != current_git.get("dirty")
+    ):
+        raise BenchmarkProtocolError(
+            "Cannot resume baseline run: source commit or dirty working-tree state changed."
+        )
+
+
+def _verify_resume_packages(existing_packages: Any, current_packages: dict[str, Any]) -> None:
+    if not isinstance(existing_packages, dict) or not existing_packages:
+        return
+    for pkg, old_ver in existing_packages.items():
+        if old_ver is not None and current_packages.get(pkg) != old_ver:
+            raise BenchmarkProtocolError(
+                f"Cannot resume baseline run: dependency {pkg!r} version mismatch "
+                f"({old_ver!r} != {current_packages.get(pkg)!r})."
+            )
+    for pkg in _CORE_RESUME_PACKAGES:
+        if current_packages.get(pkg) is not None and pkg not in existing_packages:
+            if existing_packages.get(pkg) != current_packages.get(pkg):
+                raise BenchmarkProtocolError(
+                    f"Cannot resume baseline run: newly present dependency {pkg!r} alters environment."
+                )
+
+
+def _verify_partial_predictions_checksum(
+    predictions_out: Path,
+    existing_manifest: dict[str, Any],
+) -> None:
+    recorded_sha = existing_manifest.get("predictions_sha256")
+    if recorded_sha is None:
+        return
+    if not predictions_out.is_file():
+        raise BenchmarkProtocolError(
+            f"Cannot resume baseline run: manifest records predictions_sha256 but {predictions_out} is missing."
+        )
+    actual_sha = sha256_file(predictions_out)
+    if actual_sha != recorded_sha:
+        raise BenchmarkProtocolError(
+            "Cannot resume baseline run: partial baseline_predictions.jsonl checksum mismatch "
+            f"({actual_sha} != {recorded_sha})."
+        )
+
+
 def _validate_resume_manifest(
     manifest_path: Path,
     *,
     benchmark_manifest_sha256: str,
+    data_manifest_sha256: str,
     split: str,
     split_sha256: str,
     model_id: str,
     model_revision: str,
     precision: str,
+    batch_size: int,
     generation_params: dict[str, Any],
+    current_git: dict[str, Any],
+    current_python: str,
 ) -> dict[str, Any]:
     existing = json.loads(manifest_path.read_text(encoding="utf-8"))
     if existing.get("status") == "success":
-        raise FileExistsError(f"Baseline run already succeeded at {manifest_path}; refusing to overwrite.")
+        raise FileExistsError(
+            f"Baseline run already succeeded at {manifest_path}; refusing to overwrite."
+        )
     checks = {
         "benchmark_manifest_sha256": benchmark_manifest_sha256,
+        "data_manifest_sha256": data_manifest_sha256,
         "split": split,
         "split_sha256": split_sha256,
         "precision": precision,
+        "batch_size": batch_size,
         "generation_params": generation_params,
     }
     for k, expected in checks.items():
@@ -139,45 +203,30 @@ def _validate_resume_manifest(
         or model_meta.get("requested_revision") != model_revision
     ):
         raise BenchmarkProtocolError("Cannot resume baseline run: base model/revision mismatch.")
+    _verify_resume_git(existing.get("git"), current_git)
+    existing_env = existing.get("environment") or {}
+    if existing_env.get("python_version") != current_python:
+        raise BenchmarkProtocolError(
+            "Cannot resume baseline run: python_version mismatch "
+            f"({existing_env.get('python_version')!r} != {current_python!r})."
+        )
     return existing
 
 
-def _build_quant_config(precision: str, transformers_mod: Any, torch_mod: Any) -> tuple[Any, dict[str, Any]]:
-    if precision == "nf4":
-        bnb_cls = transformers_mod.BitsAndBytesConfig
-        cfg = bnb_cls(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch_mod.float16,
-        )
-        meta = {
-            "precision": "nf4",
-            "load_in_4bit": True,
-            "bnb_4bit_quant_type": "nf4",
-            "bnb_4bit_use_double_quant": True,
-            "bnb_4bit_compute_dtype": "float16",
-            "matches_qlora_base_quantization": True,
-        }
-        return cfg, meta
-    if precision == "fp16":
-        meta = {
-            "precision": "fp16",
-            "load_in_4bit": False,
-            "torch_dtype": "float16",
-            "matches_qlora_base_quantization": False,
-        }
-        return None, meta
-    raise ValueError(f"Unsupported baseline precision {precision!r}; choose from {SUPPORTED_PRECISIONS}.")
-
-
-def _no_grad_context(torch_mod: Any):
-    ctx_fn = getattr(torch_mod, "no_grad", None)
-    if callable(ctx_fn):
-        return ctx_fn()
-    from contextlib import nullcontext
-
-    return nullcontext()
+def _build_prior_segment(prior: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "run_id": prior.get("run_id"),
+        "status": prior.get("status"),
+        "resumed_rows_before": prior.get("resumed_rows", 0),
+        "predictions_sha256": prior.get("predictions_sha256"),
+        "git": prior.get("git"),
+        "model": prior.get("model"),
+        "quantization_config": prior.get("quantization_config"),
+        "environment": prior.get("environment"),
+        "memory": prior.get("memory"),
+        "timing": prior.get("timing"),
+        "error": prior.get("error"),
+    }
 
 
 def run_untuned_qwen_baseline(
@@ -197,7 +246,9 @@ def run_untuned_qwen_baseline(
     if split not in ("dev", "test"):
         raise BenchmarkProtocolError(f"Unsupported split {split!r}; expected 'dev' or 'test'.")
     if precision not in SUPPORTED_PRECISIONS:
-        raise ValueError(f"Unsupported precision {precision!r}; expected one of {SUPPORTED_PRECISIONS}.")
+        raise ValueError(
+            f"Unsupported precision {precision!r}; expected one of {SUPPORTED_PRECISIONS}."
+        )
     if type(batch_size) is not int or batch_size < 1:
         raise ValueError("batch_size must be a positive integer >= 1.")
 
@@ -208,6 +259,7 @@ def run_untuned_qwen_baseline(
         reference_split_path, benchmark_manifest, split=split
     )
     split_sha = benchmark_manifest["splits"][split]["sha256"]
+    data_manifest_sha = benchmark_manifest["data_manifest"]["sha256"]
     model_id = benchmark_manifest["base_model"]["identifier"]
     model_revision = benchmark_manifest["base_model"]["revision"]
     generation_params = benchmark_manifest["generation_params"]
@@ -223,19 +275,29 @@ def run_untuned_qwen_baseline(
             f"Completed baseline summary already exists at {summary_out}; refusing to overwrite."
         )
 
+    resolved_repo = repo_root or Path(__file__).resolve().parents[2]
+    current_git = collect_git_metadata(resolved_repo)
+    current_python = sys.version.split()[0]
+
+    prior: dict[str, Any] | None = None
     resumed_by_id: dict[str, dict[str, str]] = {}
     if resume:
         if manifest_out.is_file():
             prior = _validate_resume_manifest(
                 manifest_out,
                 benchmark_manifest_sha256=bm_sha,
+                data_manifest_sha256=data_manifest_sha,
                 split=split,
                 split_sha256=split_sha,
                 model_id=model_id,
                 model_revision=model_revision,
                 precision=precision,
+                batch_size=batch_size,
                 generation_params=generation_params,
+                current_git=current_git,
+                current_python=current_python,
             )
+            _verify_partial_predictions_checksum(predictions_out, prior)
             resolved_run_id = str(prior.get("run_id") or run_id or generate_run_id())
         else:
             if predictions_out.exists():
@@ -251,61 +313,101 @@ def run_untuned_qwen_baseline(
             )
         resolved_run_id = run_id or generate_run_id()
 
+    pending_items: list[tuple[int, str, dict[str, str]]] = []
+    for idx, r in enumerate(ref_rows):
+        rid = f"{split}-{idx:05d}"
+        if rid not in resumed_by_id:
+            pending_items.append((idx, rid, r))
+
+    if resume and not pending_items:
+        if (
+            prior is None
+            or prior.get("model", {}).get("resolved_model_revision") is None
+            or prior.get("quantization_config") is None
+        ):
+            raise BenchmarkProtocolError(
+                "Found full predictions without valid prior inference provenance; refusing evaluation-only resume."
+            )
+
     output_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
-    stage = "gpu_imports"
-    resolved_repo = repo_root or Path(__file__).resolve().parents[2]
+    stage = "evaluation" if not pending_items else "gpu_imports"
     torch_mod = None
-    peak_alloc: int | None = None
-    peak_res: int | None = None
 
+    prior_mem = (prior or {}).get("memory") or {}
+    peak_alloc: int | None = (
+        prior_mem.get("peak_allocated_bytes")
+        if isinstance(prior_mem.get("peak_allocated_bytes"), int)
+        else None
+    )
+    peak_res: int | None = (
+        prior_mem.get("peak_reserved_bytes")
+        if isinstance(prior_mem.get("peak_reserved_bytes"), int)
+        else None
+    )
+    prior_timing = (prior or {}).get("timing") or {}
+    prior_model = (prior or {}).get("model") or {}
+    prior_env = (prior or {}).get("environment") or {}
+    resume_history = list((prior or {}).get("resume_history") or [])
+    if prior is not None:
+        resume_history.append(_build_prior_segment(prior))
+
+    now_iso = utc_now_iso()
     manifest_payload: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": resolved_run_id,
         "baseline_name": f"qwen25_15b_untuned_{precision}",
         "status": "running",
-        "resumed_from_existing": resume and len(resumed_by_id) > 0,
+        "resumed_from_existing": resume and prior is not None,
         "resumed_rows": len(resumed_by_id),
+        "resume_history": resume_history,
         "command_sanitized": sanitize_cli_argv(command_argv),
-        "git": collect_git_metadata(resolved_repo),
+        "git": current_git,
         "benchmark_manifest_sha256": bm_sha,
-        "data_manifest_sha256": benchmark_manifest["data_manifest"]["sha256"],
+        "data_manifest_sha256": data_manifest_sha,
         "split": split,
         "split_sha256": split_sha,
         "total_split_rows": len(ref_rows),
         "model": {
             "identifier": model_id,
             "requested_revision": model_revision,
-            "resolved_model_revision": None,
-            "tokenizer_revision": None,
+            "resolved_model_revision": prior_model.get("resolved_model_revision"),
+            "tokenizer_revision": prior_model.get("tokenizer_revision"),
             "lora_adapter": None,
         },
         "precision": precision,
-        "quantization_config": None,
+        "quantization_config": (prior or {}).get("quantization_config"),
         "generation_params": generation_params,
+        "generation_config_raw": (prior or {}).get("generation_config_raw"),
+        "generation_config_effective": (prior or {}).get("generation_config_effective"),
         "batch_size": batch_size,
         "environment": {
-            "python_version": sys.version.split()[0],
-            "packages": {},
-            "cuda_available": False,
-            "gpu_name": None,
-            "gpu_vram_gb": None,
+            "python_version": current_python,
+            "packages": dict(prior_env.get("packages") or {}),
+            "cuda_available": bool(prior_env.get("cuda_available", False)),
+            "gpu_name": prior_env.get("gpu_name"),
+            "gpu_vram_gb": prior_env.get("gpu_vram_gb"),
         },
         "memory": {
-            "peak_allocated_bytes": None,
-            "peak_allocated_mb": None,
-            "peak_reserved_bytes": None,
-            "peak_reserved_mb": None,
+            "peak_allocated_bytes": peak_alloc,
+            "peak_allocated_mb": round(peak_alloc / (1024**2), 2)
+            if peak_alloc is not None
+            else None,
+            "peak_reserved_bytes": peak_res,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2)
+            if peak_res is not None
+            else None,
         },
         "timing": {
-            "started_at": utc_now_iso(),
+            "started_at": prior_timing.get("started_at") or now_iso,
+            "resumed_at": now_iso if prior is not None else None,
             "ended_at": None,
-            "model_load_seconds": None,
-            "inference_seconds": None,
+            "model_load_seconds": prior_timing.get("model_load_seconds"),
+            "inference_seconds": prior_timing.get("inference_seconds"),
             "eval_seconds": None,
-            "total_seconds": None,
+            "total_seconds": prior_timing.get("total_seconds"),
         },
-        "predictions_sha256": None,
+        "predictions_sha256": sha256_file(predictions_out) if predictions_out.is_file() else None,
         "summary_sha256": None,
         "error": None,
     }
@@ -321,58 +423,57 @@ def run_untuned_qwen_baseline(
                 peak_res = max(peak_res or 0, cur_r)
         manifest_payload["memory"] = {
             "peak_allocated_bytes": peak_alloc,
-            "peak_allocated_mb": round(peak_alloc / (1024**2), 2) if peak_alloc is not None else None,
+            "peak_allocated_mb": round(peak_alloc / (1024**2), 2)
+            if peak_alloc is not None
+            else None,
             "peak_reserved_bytes": peak_res,
-            "peak_reserved_mb": round(peak_res / (1024**2), 2) if peak_res is not None else None,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2)
+            if peak_res is not None
+            else None,
         }
 
     try:
-        import importlib
-        import torch
-        import transformers
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        torch_mod = torch
-        mods = {
-            "torch": torch,
-            "transformers": transformers,
-        }
-        for pkg in TRAIN_PACKAGES:
-            if pkg not in mods:
-                try:
-                    mods[pkg] = importlib.import_module(pkg)
-                except ImportError:
-                    pass
-        manifest_payload["environment"].update(
-            {
-                "packages": collect_package_versions(mods),
-                **collect_cuda_device_info(torch),
-            }
-        )
-        atomic_write_json(manifest_out, manifest_payload)
-
-        stage = "cuda_check"
-        if not torch.cuda.is_available():
-            raise RuntimeError("A CUDA GPU is required to run the untuned Qwen baseline.")
-        reset_cuda_peak_memory(torch)
-
-        pending_items: list[tuple[int, str, dict[str, str]]] = []
-        for idx, r in enumerate(ref_rows):
-            rid = f"{split}-{idx:05d}"
-            if rid not in resumed_by_id:
-                pending_items.append((idx, rid, r))
-
         if pending_items:
+            import importlib
+            import torch
+            import transformers
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+
+            torch_mod = torch
+            mods = {
+                "torch": torch,
+                "transformers": transformers,
+            }
+            for pkg in TRAIN_PACKAGES:
+                if pkg not in mods:
+                    try:
+                        mods[pkg] = importlib.import_module(pkg)
+                    except ImportError:
+                        pass
+            current_packages = collect_package_versions(mods)
+            if prior is not None:
+                _verify_resume_packages(prior_env.get("packages"), current_packages)
+
+            manifest_payload["environment"].update(
+                {
+                    "packages": current_packages,
+                    **collect_cuda_device_info(torch),
+                }
+            )
+            atomic_write_json(manifest_out, manifest_payload)
+
+            stage = "cuda_check"
+            if not torch.cuda.is_available():
+                raise RuntimeError("A CUDA GPU is required to run the untuned Qwen baseline.")
+            reset_cuda_peak_memory(torch)
+
             stage = "model_load"
             t_load_0 = time.monotonic()
-            quant_cfg, quant_meta = _build_quant_config(precision, transformers, torch)
+            quant_cfg, quant_meta = build_quant_config(precision, transformers, torch)
             manifest_payload["quantization_config"] = quant_meta
 
             tokenizer = AutoTokenizer.from_pretrained(model_id, revision=model_revision)
-            if getattr(tokenizer, "pad_token", None) is None:
-                tokenizer.pad_token = tokenizer.eos_token
-            if hasattr(tokenizer, "padding_side"):
-                tokenizer.padding_side = "left"
+            prepare_tokenizer_for_inference(tokenizer)
 
             load_kwargs: dict[str, Any] = {
                 "revision": model_revision,
@@ -388,62 +489,65 @@ def run_untuned_qwen_baseline(
             if callable(eval_fn):
                 eval_fn()
 
-            manifest_payload["model"]["resolved_model_revision"] = resolve_hf_revision(
-                model, model_revision
+            resolved_m_rev = resolve_hf_revision(model, model_revision)
+            resolved_t_rev = resolve_hf_revision(tokenizer, model_revision)
+            if (
+                prior_model.get("resolved_model_revision") is not None
+                and resolved_m_rev != prior_model.get("resolved_model_revision")
+            ):
+                raise BenchmarkProtocolError(
+                    "Cannot resume baseline run: resolved model revision changed "
+                    f"({prior_model.get('resolved_model_revision')!r} != {resolved_m_rev!r})."
+                )
+            if (
+                prior_model.get("tokenizer_revision") is not None
+                and resolved_t_rev != prior_model.get("tokenizer_revision")
+            ):
+                raise BenchmarkProtocolError(
+                    "Cannot resume baseline run: resolved tokenizer revision changed "
+                    f"({prior_model.get('tokenizer_revision')!r} != {resolved_t_rev!r})."
+                )
+
+            raw_gen_cfg, gen_kwargs, effective_gen_cfg = resolve_generation_contract(
+                generation_params, tokenizer, model=model
             )
-            manifest_payload["model"]["tokenizer_revision"] = resolve_hf_revision(
-                tokenizer, model_revision
-            )
-            manifest_payload["timing"]["model_load_seconds"] = round(
-                time.monotonic() - t_load_0, 3
+            manifest_payload["model"]["resolved_model_revision"] = resolved_m_rev
+            manifest_payload["model"]["tokenizer_revision"] = resolved_t_rev
+            manifest_payload["generation_config_raw"] = raw_gen_cfg
+            manifest_payload["generation_config_effective"] = effective_gen_cfg
+            manifest_payload["timing"]["model_load_seconds"] = _sum_opt_seconds(
+                prior_timing.get("model_load_seconds"),
+                time.monotonic() - t_load_0,
             )
             atomic_write_json(manifest_out, manifest_payload)
 
             stage = "inference"
             t_inf_0 = time.monotonic()
-            gen_kwargs = build_generation_kwargs(generation_params, tokenizer)
             device = getattr(model, "device", "cuda")
 
             with predictions_out.open("a", encoding="utf-8", newline="\n") as out_f:
                 for start in range(0, len(pending_items), batch_size):
                     chunk = pending_items[start : start + batch_size]
-                    prompts = [
-                        tokenizer.apply_chat_template(
-                            [
-                                {"role": "system", "content": SYSTEM_INSTRUCTION},
-                                {"role": "user", "content": item[2]["original"]},
-                            ],
-                            tokenize=False,
-                            add_generation_prompt=True,
-                        )
-                        for item in chunk
-                    ]
-                    enc = tokenizer(prompts, return_tensors="pt", padding=True)
-                    if hasattr(enc, "to"):
-                        enc = enc.to(device)
-                    input_ids = enc["input_ids"]
-                    prompt_len = (
-                        input_ids.shape[-1]
-                        if hasattr(input_ids, "shape")
-                        else len(input_ids[0])
+                    preds = generate_normalization_batch(
+                        model,
+                        tokenizer,
+                        [item[2]["original"] for item in chunk],
+                        gen_kwargs,
+                        torch,
+                        device,
                     )
-                    with _no_grad_context(torch):
-                        out_ids = model.generate(**enc, **gen_kwargs)
-
-                    for row_pos, (_, rid, ref_row) in enumerate(chunk):
-                        seq = out_ids[row_pos]
-                        gen_tokens = seq[prompt_len:]
-                        decoded = tokenizer.decode(gen_tokens, skip_special_tokens=True)
+                    for (_, rid, ref_row), pred_text in zip(chunk, preds):
                         rec = {
                             "id": rid,
                             "original": ref_row["original"],
                             "normalized": ref_row["normalized"],
-                            "prediction": str(decoded).strip(),
+                            "prediction": pred_text,
                         }
                         out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     out_f.flush()
-            manifest_payload["timing"]["inference_seconds"] = round(
-                time.monotonic() - t_inf_0, 3
+            manifest_payload["timing"]["inference_seconds"] = _sum_opt_seconds(
+                prior_timing.get("inference_seconds"),
+                time.monotonic() - t_inf_0,
             )
             _update_peak()
 
@@ -472,7 +576,10 @@ def run_untuned_qwen_baseline(
         manifest_payload["summary_sha256"] = sha256_file(summary_out)
         manifest_payload["status"] = "success"
         manifest_payload["timing"]["ended_at"] = utc_now_iso()
-        manifest_payload["timing"]["total_seconds"] = round(time.monotonic() - t0, 3)
+        manifest_payload["timing"]["total_seconds"] = _sum_opt_seconds(
+            prior_timing.get("total_seconds"),
+            time.monotonic() - t0,
+        )
         _update_peak()
         atomic_write_json(manifest_out, manifest_payload)
         return summary
@@ -481,7 +588,10 @@ def run_untuned_qwen_baseline(
         _update_peak()
         manifest_payload["status"] = "interrupted"
         manifest_payload["timing"]["ended_at"] = utc_now_iso()
-        manifest_payload["timing"]["total_seconds"] = round(time.monotonic() - t0, 3)
+        manifest_payload["timing"]["total_seconds"] = _sum_opt_seconds(
+            prior_timing.get("total_seconds"),
+            time.monotonic() - t0,
+        )
         manifest_payload["error"] = sanitize_error(exc, stage=stage)
         if predictions_out.is_file():
             manifest_payload["predictions_sha256"] = sha256_file(predictions_out)
@@ -491,7 +601,10 @@ def run_untuned_qwen_baseline(
         _update_peak()
         manifest_payload["status"] = "failed"
         manifest_payload["timing"]["ended_at"] = utc_now_iso()
-        manifest_payload["timing"]["total_seconds"] = round(time.monotonic() - t0, 3)
+        manifest_payload["timing"]["total_seconds"] = _sum_opt_seconds(
+            prior_timing.get("total_seconds"),
+            time.monotonic() - t0,
+        )
         manifest_payload["error"] = sanitize_error(exc, stage=stage)
         if predictions_out.is_file():
             manifest_payload["predictions_sha256"] = sha256_file(predictions_out)

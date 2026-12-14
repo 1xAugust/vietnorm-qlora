@@ -564,6 +564,7 @@ class RunManifestTracker:
                 "parameter_storage_bytes": None,
                 "count_method": None,
             },
+            "parameter_dtypes": None,
             "training_metrics": {
                 "actual_steps": None,
                 "train_loss": None,
@@ -622,10 +623,13 @@ class RunManifestTracker:
         resolved_model_revision: str | None,
         tokenizer_revision: str | None,
         parameter_counts: dict[str, int | float | str | None],
+        parameter_dtypes: dict[str, Any] | None = None,
     ) -> None:
         self.payload["model"]["resolved_model_revision"] = resolved_model_revision
         self.payload["model"]["tokenizer_revision"] = tokenizer_revision
         self.payload["parameters"] = parameter_counts
+        if parameter_dtypes is not None:
+            self.payload["parameter_dtypes"] = parameter_dtypes
         atomic_write_json(self.manifest_path, self.payload)
 
     def finalize(

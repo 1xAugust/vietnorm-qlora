@@ -147,9 +147,10 @@ def audited_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_colab_t4_reference_env_files_are_consistent_and_unverified():
+def test_colab_t4_reference_env_files_are_consistent_and_verified():
     spec = json.loads((ROOT / "envs" / "colab-t4.json").read_text(encoding="utf-8"))
-    assert spec["verified_on_colab_t4"] is False
+    assert spec["verified_on_colab_t4"] is True
+    assert spec["smoke_verification"]["run_id"] == "t4-smoke-20261214T153128Z-df9c2a"
     assert spec["is_strict_transitive_lockfile"] is False
     assert "preinstalled" in spec["colab_torch_policy"].lower()
     assert spec["base_model"]["identifier"] == "Qwen/Qwen2.5-1.5B-Instruct"
@@ -184,7 +185,7 @@ def test_preflight_ready_on_valid_fake_t4_without_model_or_dataset_download(
     assert code == 0
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "READY"
-    assert report["verified_on_colab_t4"] is False
+    assert report["verified_on_colab_t4"] is True
     assert report["cuda_available"] is True
     assert report["gpu_name"] == "Tesla T4"
     assert report["model_id"] == "Qwen/Qwen2.5-1.5B-Instruct"

@@ -172,18 +172,20 @@ def _parse_version_tuple(version_str: str) -> tuple[int, int, int] | None:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
 
 
-def _load_reference_packages() -> dict[str, str]:
+def _load_reference_env_metadata() -> tuple[dict[str, str], bool]:
     if REFERENCE_ENV_PATH.is_file():
         try:
             data = json.loads(REFERENCE_ENV_PATH.read_text(encoding="utf-8"))
+            verified = bool(data.get("verified_on_colab_t4", False))
             pkgs = data.get("packages")
             if isinstance(pkgs, dict) and all(
                 isinstance(k, str) and isinstance(v, str) for k, v in pkgs.items()
             ):
-                return dict(pkgs)
+                return dict(pkgs), verified
+            return dict(REFERENCE_PACKAGES), verified
         except (OSError, ValueError):
             pass
-    return dict(REFERENCE_PACKAGES)
+    return dict(REFERENCE_PACKAGES), False
 
 
 def check_package_versions(
@@ -298,7 +300,7 @@ def run_preflight(
     import_fn: Callable[[str], Any] = importlib.import_module,
 ) -> tuple[int, dict[str, Any]]:
     """Run offline environment, API, data-gate, CUDA and disk checks."""
-    reference_packages = _load_reference_packages()
+    reference_packages, verified_on_colab_t4 = _load_reference_env_metadata()
     py_ver = platform.python_version()
     py_tuple = sys.version_info[:3]
     version_warnings: list[str] = []
@@ -312,7 +314,7 @@ def run_preflight(
 
     report: dict[str, Any] = {
         "status": "FAIL",
-        "verified_on_colab_t4": False,
+        "verified_on_colab_t4": verified_on_colab_t4,
         "python_version": py_ver,
         "reference_env_file": "envs/colab-t4.json",
         "reference_packages": reference_packages,

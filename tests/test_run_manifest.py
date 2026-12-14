@@ -14,7 +14,14 @@ from tests.test_preflight import _make_valid_modules
 from tests.test_prepare_data import FakeDataset, install_fake_datasets
 from tests.test_training_gate import ROWS, run_without_heavy_modules, train_args
 from vietnorm_qlora import run_manifest
-from vietnorm_qlora.run_manifest import allocate_run_dir, collect_parameter_counts, sanitize_cli_argv, sanitize_error, sanitize_text
+from vietnorm_qlora.run_manifest import (
+    allocate_run_dir,
+    collect_parameter_counts,
+    sanitize_cli_argv,
+    sanitize_error,
+    sanitize_text,
+    select_best_dev_checkpoint,
+)
 
 
 def _make_fake_param(
@@ -388,3 +395,39 @@ def test_sanitize_cli_argv_and_error_oom():
     assert "mik ko bt" not in oom["safe_summary"]
     assert sanitize_text("Bearer my_secret_val " + ("a" * 600), max_length=120).endswith("...")
     assert os.strerror(2) in sanitize_error(OSError(2, "missing 'secret row'"), stage="save")["safe_summary"]
+
+
+def test_select_best_dev_checkpoint_prefers_lowest_eval_loss_and_ties_to_smaller_step(tmp_path):
+    run_dir = tmp_path / "run_1k"
+    (run_dir / "checkpoint-125").mkdir(parents=True)
+    (run_dir / "checkpoint-250").mkdir(parents=True)
+
+    # Earlier epoch has lower eval_loss -> selected over later epoch
+    sel1 = select_best_dev_checkpoint(
+        [
+            {"loss": 0.9, "step": 10},
+            {"eval_loss": 0.72, "epoch": 1.0, "step": 125},
+            {"eval_loss": 0.78, "epoch": 2.0, "step": 250},
+        ],
+        run_dir,
+    )
+    assert sel1 is not None
+    assert sel1["selected_step"] == 125
+    assert sel1["selected_eval_loss"] == 0.72
+    assert sel1["selected_checkpoint_dir"] == "checkpoint-125"
+    assert sel1["selected_checkpoint_exists"] is True
+    assert sel1["forbid_test_tuning"] is True
+    assert sel1["decision_provenance"] == "specified_after_issue_12_test_baseline_before_issue_14_training"
+
+    # Exact tie breaks to smaller global_step
+    sel2 = select_best_dev_checkpoint(
+        [
+            {"eval_loss": float("nan"), "epoch": 0.5, "step": 50},
+            {"eval_loss": 0.75, "epoch": 2.0, "step": 250},
+            {"eval_loss": 0.75, "epoch": 1.0, "step": 125},
+        ],
+        run_dir,
+    )
+    assert sel2 is not None
+    assert sel2["selected_step"] == 125
+    assert len(sel2["candidates"]) == 2

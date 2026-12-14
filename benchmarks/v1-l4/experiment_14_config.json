@@ -59,6 +59,8 @@
   "checkpoint_selection_rule": {
     "selection_split": "dev",
     "forbid_test_tuning": true,
-    "rule": "Select hyperparameters and final checkpoint strictly on dev (eval loss, dev ERR, and dev CER); evaluate each chosen 1k/3k/5k checkpoint once on held-out test using the shared v1-l4 inference contract without modifying #14 settings from #12 or #15 test outcomes."
+    "rule": "Select hyperparameters and final checkpoint strictly on dev; evaluate each chosen 1k/3k/5k checkpoint once on held-out test using the shared v1-l4 inference contract without modifying #14 settings from #12 or #15 test outcomes.",
+    "concrete_criterion": "lowest_dev_eval_loss_tiebreak_smallest_global_step",
+    "concrete_criterion_provenance": "specified_after_issue_12_test_baseline_before_issue_14_training"
   }
 }

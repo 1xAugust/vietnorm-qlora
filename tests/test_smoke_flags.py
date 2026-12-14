@@ -37,6 +37,7 @@ def _install_smoke_trainer_stack(
     global_step: object = 2,
     omit_eval_key: bool = False,
     log_history: list[dict[str, object]] | None = None,
+    checkpoint_steps: list[int] | None = None,
 ):
     fake_mods = _make_valid_modules(cuda_available=True)
     fake_mods["torch"].version = types.SimpleNamespace(cuda="12.6")
@@ -74,6 +75,11 @@ def _install_smoke_trainer_stack(
 
     def _make_trainer(*, model=None, args=None, **kw):
         def _train():
+            if checkpoint_steps and args is not None and hasattr(args, "output_dir"):
+                for step in checkpoint_steps:
+                    ckpt_dir = Path(args.output_dir) / f"checkpoint-{step}"
+                    ckpt_dir.mkdir(parents=True, exist_ok=True)
+                    (ckpt_dir / "adapter_config.json").write_text('{"r": 16}\n', encoding="utf-8")
             return types.SimpleNamespace(global_step=global_step, training_loss=train_loss)
 
         def _evaluate():
@@ -267,3 +273,33 @@ def test_smoke_run_catches_non_finite_log_history_loss(smoke_data_dir, tmp_path,
     )
     assert manifest["status"] == "failed"
     assert manifest["training_metrics"]["losses_finite"] is False
+
+
+def test_full_epoch_run_records_dev_checkpoint_selection_without_extra_eval(
+    smoke_data_dir, tmp_path, monkeypatch
+):
+    runs_root = tmp_path / "runs"
+    captured = _install_smoke_trainer_stack(
+        monkeypatch,
+        train_loss=0.81,
+        global_step=250,
+        log_history=[
+            {"loss": 0.95, "step": 50},
+            {"eval_loss": 0.69, "epoch": 1.0, "step": 125},
+            {"eval_loss": 0.74, "epoch": 2.0, "step": 250},
+        ],
+        checkpoint_steps=[125, 250],
+    )
+    rc = train_qlora.main(
+        train_args(smoke_data_dir, "--out", str(runs_root), "--run-id", "exp14-run")
+    )
+    assert rc == 0
+    assert captured["eval_called"] is False
+    manifest = json.loads(
+        (runs_root / "exp14-run" / "run_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["timing"]["eval_seconds"] is None
+    assert manifest["training_metrics"]["eval_loss"] == 0.69
+    assert manifest["checkpoint_selection"]["selected_step"] == 125
+    assert manifest["checkpoint_selection"]["selected_checkpoint_dir"] == "checkpoint-125"
+    assert manifest["checkpoint_selection"]["selected_checkpoint_exists"] is True

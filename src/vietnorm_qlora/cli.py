@@ -13,6 +13,7 @@ from .audit import (
 )
 from .err_metrics import DEFAULT_LIMITS, MatchLimitError, MatchLimits, evaluate_normalization
 from .evaluation import identity_baseline, summarize
+from .semantic_preservation import evaluate_preservation
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -46,6 +47,11 @@ def main(argv: list[str] | None = None) -> None:
         choices=("status", "error"),
         default="status",
         help="Over a limit: report null correction-event metrics with a status, or fail",
+    )
+    p_eval.add_argument(
+        "--preservation",
+        action="store_true",
+        help="Include semantic-preservation and over-normalization report",
     )
 
     p_audit = subs.add_parser("audit", help="Audit local dataset splits for leakage and duplicates")
@@ -102,6 +108,8 @@ def main(argv: list[str] | None = None) -> None:
                 file=sys.stderr,
             )
         result = {**summarize(rows), "err_metrics": err_metrics}
+        if args.preservation:
+            result["preservation_report"] = evaluate_preservation(rows)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "audit":
         try:

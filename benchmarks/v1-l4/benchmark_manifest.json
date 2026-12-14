@@ -1,0 +1,80 @@
+{
+  "base_model": {
+    "identifier": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "data_manifest": {
+    "audit_policy_version": "l4-v1",
+    "audit_status": "PASS_WITH_WARNINGS",
+    "audit_warnings": [
+      "dev-test has 2 near_duplicate_original pair(s) at threshold 0.85; held-out splits kept untouched under policy l4-v1"
+    ],
+    "dataset_identifier": "ngxtnhi/ViLexNorm",
+    "dataset_revision": "1070c6b9b00830fad278f48d9797df9ae1c942ac",
+    "parent_manifest_sha256": "2b69725fd9eaf1cb6102ce0cc2e78ea045af5211fb7d62954a563a9c5a6a21a1",
+    "path": "manifest.json",
+    "sha256": "2b69725fd9eaf1cb6102ce0cc2e78ea045af5211fb7d62954a563a9c5a6a21a1"
+  },
+  "generation_params": {
+    "do_sample": false,
+    "max_new_tokens": 256,
+    "num_beams": 1,
+    "repetition_penalty": 1.0,
+    "stop_policy": "eos_or_max_new_tokens",
+    "temperature": null,
+    "top_p": null
+  },
+  "invalidation_rules": [
+    "Changing benchmark_protocol_version invalidates cross-run table comparisons.",
+    "Changing parent_manifest_sha256, dev_sha256, or test_sha256 invalidates benchmark results.",
+    "Changing metric spec_version, rounding, tokenizer rule, or preservation taxonomy invalidates prior summaries.",
+    "Changing system_instruction_sha256, base_model revision, or locked generation_params requires re-running all baselines under the new protocol.",
+    "Tuning prompts, hyperparameters, or checkpoint selection on held-out test predictions invalidates held-out status."
+  ],
+  "metric_spec": {
+    "basic_metrics": {
+      "names": [
+        "exact_match",
+        "cer",
+        "change_rate"
+      ],
+      "rounding_decimals": 6
+    },
+    "err_metrics": {
+      "correction_events": true,
+      "max_states": 5000000,
+      "max_table_cells": 8000000,
+      "method": "ERR theo công thức ViLexNorm, token Levenshtein theo quy ước dự án",
+      "on_limit": "status",
+      "paper_compatible": false,
+      "rounding_decimals": 6,
+      "spec_version": "2"
+    },
+    "preservation_metrics": {
+      "schema_version": "1.1",
+      "taxonomy_version": "1.1"
+    }
+  },
+  "prompt_contract": {
+    "system_instruction_sha256": "e965f05eb4b8256a0df59bf9b5fa778bc8124cf31f58fc7cabfd19d46278aa08"
+  },
+  "protocol_version": "v1-l4",
+  "schema_version": "1",
+  "split_governance": {
+    "dev_role": "prompt_and_checkpoint_selection",
+    "forbid_test_tuning": true,
+    "test_role": "held_out_final_evaluation_only"
+  },
+  "splits": {
+    "dev": {
+      "count": 1050,
+      "filename": "dev.jsonl",
+      "sha256": "7c3ab53a7eaab888730f763493d4180e9c610eb28274ee95a56d486dd8dab162"
+    },
+    "test": {
+      "count": 1045,
+      "filename": "test.jsonl",
+      "sha256": "6d047bcf534acad9b9bc1a79a040a1f46817ae9d4dfa65cc8cab35c5c22039af"
+    }
+  }
+}

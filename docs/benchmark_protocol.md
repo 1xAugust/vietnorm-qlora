@@ -2,45 +2,26 @@
 
 `benchmark_protocol_version`: **`v1-l4`** (`schema_version = "1"`).
 
-## 1. Quản trị Split và chống rò rỉ
+## 1. Tách biệt đóng băng protocol và đánh giá
 
-- Dữ liệu hợp lệ phải đạt `l4-v1` (`PASS` hoặc `PASS_WITH_WARNINGS`) và khớp `prepared_split_sha256` trên đĩa (`manifest.json`).
-- **`dev` (`1.050` mẫu):** dùng để chọn prompt, kiểm tra tokenizer, giám sát training và chọn checkpoint (`#12` / `#14`).
-- **`test` (`1.045` mẫu):** **chỉ dùng cho đánh giá cuối sau khi cấu hình đã khóa (`forbid_test_tuning = true`).** Tuyệt đối không dùng lỗi trên `test` để sửa prompt, ngưỡng, hyperparameter hoặc chọn checkpoint.
+1. **Bước đóng băng duy nhất (`freeze`):** sinh một file `benchmark_manifest.json` duy nhất từ bộ dữ liệu đã qua kiểm toán `l4-v1` (cấm ghi đè nếu file đã tồn tại).
+2. **Dùng chung một protocol cho toàn bộ thực nghiệm:** cùng một `benchmark_manifest.json` (chung `parent_manifest_sha256`, `splits.dev`, `splits.test`, `base_model`, `generation_params`, `prompt_contract` và `metric_spec`) được dùng thống nhất cho `Identity Baseline`, `Untuned Qwen Baseline` (`#12`) và các adapter huấn luyện trên nested subsets `1k`, `3k`, `5k` (`#14`, `#15`).
 
-## 2. Hợp đồng mô hình và Generation Parameters cố định
+## 2. Xác minh hợp đồng & prediction trước khi tính điểm
 
-Áp dụng thống nhất cho mọi hệ thống sinh văn bản (`#12` Untuned Qwen Baseline và `#14`/`#15` QLoRA Adapters):
+- Evaluator (`evaluate_predictions_file` và `run_identity_baseline`) kiểm tra đầy đủ:
+  - Tương thích của `benchmark_manifest.json`: `schema_version`, `protocol_version`, `audit_policy_version`, `audit_status`, `split_governance`, `base_model`, `prompt_contract.system_instruction_sha256`, `generation_params` và toàn bộ `metric_spec` (ERR spec `v2`, làm tròn `6`, `MatchLimits`, `preservation` `v1.1`). Mọi sai lệch đều bị từ chối thay vì tạo summary gây hiểu nhầm.
+  - SHA-256 và số dòng thực tế của `dev.jsonl` / `test.jsonl` khớp với `benchmark_manifest`.
+  - Song ánh 1-1 trên từng dòng predictions: có đủ `id`, `original`, `normalized`, `prediction` kiểu `str`; không trùng `id`, không thiếu `id`, không `id` ngoài split; `original` và `normalized` của mọi `id` khớp chính xác từng ký tự với split tham chiếu.
+- Cấm ghi đè `benchmark_manifest.json`, `predictions.jsonl` hoặc `summary.json` đã hoàn chỉnh.
 
-- **Base model:** `Qwen/Qwen2.5-1.5B-Instruct`
-- **Pinned revision:** `989aa7980e4cf806f80c7fef2b1adb7bc71aa306`
-- **Prompt contract:** `SYSTEM_INSTRUCTION` cố định trong `src/vietnorm_qlora/prompt.py` (chat template chuẩn của tokenizer Qwen).
-- **Decoding parameters (greedy deterministic):**
-  - `do_sample: false`
-  - `temperature: null`
-  - `top_p: null`
-  - `num_beams: 1`
-  - `max_new_tokens: 256`
-  - `repetition_penalty: 1.0`
+## 3. Quản trị Split, Generation & Rerun
 
-## 3. Bộ Metric cố định và làm tròn
+- **`dev` (`1.050` mẫu):** chọn prompt, kiểm tra tokenizer và chọn checkpoint.
+- **`test` (`1.045` mẫu):** chỉ đánh giá cuối sau khi khóa cấu hình (`forbid_test_tuning = true`).
+- **Base model & Generation:** `Qwen/Qwen2.5-1.5B-Instruct` (`989aa7980e4cf806f80c7fef2b1adb7bc71aa306`), `do_sample=false`, `num_beams=1`, `max_new_tokens=256`, `repetition_penalty=1.0`, `SYSTEM_INSTRUCTION` cố định.
+- **Invalidation:** thay đổi bất kỳ mục nào trong protocol, `parent_manifest_sha256`, `dev`/`test` SHA-256, prompt hoặc metric sẽ làm mất hiệu lực các bảng so sánh cũ.
 
-- **Basic metrics (`rounding = 6`):** `exact_match`, `cer`, `change_rate`.
-- **ERR & Correction Events (`SPEC_VERSION = "2"`, `METHOD = "ERR theo công thức ViLexNorm, token Levenshtein theo quy ước dự án"`, `paper_compatible = false`):**
-  - `err`, `ter_baseline`, `ter_system`, `precision`, `recall`, `tp`, `fp`, `fn`, `d_baseline`, `d_system`, với giới hạn DP mặc định `max_table_cells = 8_000_000`, `max_states = 5_000_000`, `on_limit = "status"`.
-- **Semantic Preservation (`schema_version = "1"`, `taxonomy_version = "1"`):** `unchanged_subset` + `invariant_checks` + tách riêng `human_evaluation`.
+## 4. Không công bố dữ liệu bản quyền
 
-## 4. Quy tắc Rerun & Invalidation
-
-Một kết quả benchmark chỉ hợp lệ để so sánh khi giữ nguyên toàn bộ:
-1. `benchmark_protocol_version` (`v1-l4`),
-2. `data_manifest_sha256`, `dev_sha256` và `test_sha256`,
-3. `system_instruction_sha256`, `base_model.revision` và `generation_params`,
-4. `metric_spec` (phiên bản ERR, làm tròn, taxonomy bảo toàn).
-
-Nếu bất kỳ thành phần nào trên thay đổi, các bảng so sánh cũ bị mất hiệu lực (`invalidated`) và mọi baseline (`Identity`, `Untuned Qwen`, `QLoRA`) phải được đánh giá lại dưới cùng protocol mới.
-
-## 5. Bảo toàn dữ liệu bản quyền
-
-- `identity_predictions.jsonl` và raw predictions của mọi model phải nằm trong thư mục `outputs/` đã được `.gitignore`, không commit vào Git.
-- Chỉ file tổng hợp `benchmark_manifest.json` và `summary.json` (chỉ chứa số liệu tổng hợp, phiên bản và `predictions_sha256`, không chứa nội dung câu gốc) được phép lưu làm minh chứng công khai.
+- Raw predictions (`*.jsonl`) lưu trong `outputs/` đã `.gitignore`, không commit vào Git; chỉ lưu `benchmark_manifest.json` và `summary.json` không chứa câu thô.

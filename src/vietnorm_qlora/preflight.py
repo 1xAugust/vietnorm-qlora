@@ -172,20 +172,45 @@ def _parse_version_tuple(version_str: str) -> tuple[int, int, int] | None:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
 
 
-def _load_reference_env_metadata() -> tuple[dict[str, str], bool]:
+def _load_reference_env_metadata() -> tuple[dict[str, str], bool, dict[str, Any]]:
     if REFERENCE_ENV_PATH.is_file():
         try:
             data = json.loads(REFERENCE_ENV_PATH.read_text(encoding="utf-8"))
             verified = bool(data.get("verified_on_colab_t4", False))
+            smoke_meta = data.get("smoke_verification")
+            smoke_dict = dict(smoke_meta) if isinstance(smoke_meta, dict) else {}
             pkgs = data.get("packages")
             if isinstance(pkgs, dict) and all(
                 isinstance(k, str) and isinstance(v, str) for k, v in pkgs.items()
             ):
-                return dict(pkgs), verified
-            return dict(REFERENCE_PACKAGES), verified
+                return dict(pkgs), verified, smoke_dict
+            return dict(REFERENCE_PACKAGES), verified, smoke_dict
         except (OSError, ValueError):
             pass
-    return dict(REFERENCE_PACKAGES), False
+    return dict(REFERENCE_PACKAGES), False, {}
+
+
+def _matches_verified_smoke_runtime(
+    *,
+    cuda_available: bool,
+    py_tuple: tuple[int, int, int],
+    actual_packages: dict[str, str],
+    smoke_meta: dict[str, Any],
+) -> bool:
+    if not cuda_available:
+        return False
+    obs_pkgs = smoke_meta.get("observed_packages")
+    if not isinstance(obs_pkgs, dict) or not obs_pkgs:
+        return False
+    exp_py = _parse_version_tuple(str(smoke_meta.get("python", "")))
+    if exp_py is None or py_tuple[:2] != exp_py[:2]:
+        return False
+    for pkg, exp_ver in obs_pkgs.items():
+        actual_parsed = _parse_version_tuple(str(actual_packages.get(pkg, "")))
+        exp_parsed = _parse_version_tuple(str(exp_ver))
+        if actual_parsed is None or exp_parsed is None or actual_parsed != exp_parsed:
+            return False
+    return True
 
 
 def check_package_versions(
@@ -300,7 +325,7 @@ def run_preflight(
     import_fn: Callable[[str], Any] = importlib.import_module,
 ) -> tuple[int, dict[str, Any]]:
     """Run offline environment, API, data-gate, CUDA and disk checks."""
-    reference_packages, verified_on_colab_t4 = _load_reference_env_metadata()
+    reference_packages, verified_on_colab_t4, smoke_meta = _load_reference_env_metadata()
     py_ver = platform.python_version()
     py_tuple = sys.version_info[:3]
     version_warnings: list[str] = []
@@ -315,6 +340,10 @@ def run_preflight(
     report: dict[str, Any] = {
         "status": "FAIL",
         "verified_on_colab_t4": verified_on_colab_t4,
+        "reference_recipe_verified_on_colab_t4": verified_on_colab_t4,
+        "reference_verification_run_id": smoke_meta.get("run_id"),
+        "current_runtime_preflight_passed": False,
+        "current_runtime_matches_verified_smoke": False,
         "python_version": py_ver,
         "reference_env_file": "envs/colab-t4.json",
         "reference_packages": reference_packages,
@@ -411,8 +440,19 @@ def run_preflight(
         except Exception:
             pass
 
+    report["current_runtime_matches_verified_smoke"] = (
+        verified_on_colab_t4
+        and _matches_verified_smoke_runtime(
+            cuda_available=cuda_ok,
+            py_tuple=py_tuple,
+            actual_packages=report["packages"],
+            smoke_meta=smoke_meta,
+        )
+    )
+
     if report["errors"]:
         return 2, report
 
     report["status"] = "READY"
+    report["current_runtime_preflight_passed"] = True
     return 0, report

@@ -2,6 +2,7 @@
   "schema_version": 1,
   "target_platform": "Google Colab NVIDIA T4 (16 GB VRAM, Turing Compute Capability 7.5)",
   "verified_on_colab_t4": true,
+  "verification_scope": "reference_smoke_only_not_all_runtimes",
   "smoke_verification": {
     "issue": 13,
     "pr": 36,
@@ -13,6 +14,16 @@
     "python": "3.12.12",
     "torch": "2.9.0+cu126",
     "cuda": "12.6",
+    "observed_packages": {
+      "torch": "2.9.0",
+      "transformers": "4.57.6",
+      "trl": "0.29.1",
+      "peft": "0.18.1",
+      "accelerate": "1.10.1",
+      "bitsandbytes": "0.49.2",
+      "datasets": "4.8.5",
+      "sentencepiece": "0.2.1"
+    },
     "scope": "2-step technical smoke run + dev eval + adapter save/reload; NOT a benchmark"
   },
   "is_strict_transitive_lockfile": false,
@@ -44,7 +55,7 @@
     "sentencepiece": ">=0.2.0,<0.3.0"
   },
   "notes": [
-    "Smoke test verified end-to-end on Colab T4 Runtime 2026.01 (Issue #13 CLOSED; run t4-smoke-20261214T153128Z-df9c2a at 18fb2ce, torch 2.9.0+cu126); formal 1k/3k/5k benchmarks are still pending (#8/#11/#12/#14).",
+    "Smoke test verified end-to-end on Colab T4 Runtime 2026.01 (Issue #13 CLOSED; run t4-smoke-20261214T153128Z-df9c2a at 18fb2ce, torch 2.9.0+cu126); formal 1k/3k/5k benchmarks are still pending (#8/#11/#12/#14). verified_on_colab_t4=true applies only to this documented reference smoke run, not arbitrary runtimes or dependency versions.",
     "CPU development and CI require only standard library + dev tools (pytest, ruff); do not install GPU training packages into the CPU environment.",
     "T4 lacks native bfloat16 Tensor Cores; keep bnb_4bit_compute_dtype=float16 and fp16=True, bf16=False.",
     "transformers==4.57.6 and trl==0.29.1 satisfy PyPI metadata for Python >=3.10 and match SFTConfig(max_length=512, completion_only_loss=True) and SFTTrainer(processing_class=...)."

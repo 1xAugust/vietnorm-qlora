@@ -150,7 +150,9 @@ def audited_dir(tmp_path, monkeypatch):
 def test_colab_t4_reference_env_files_are_consistent_and_verified():
     spec = json.loads((ROOT / "envs" / "colab-t4.json").read_text(encoding="utf-8"))
     assert spec["verified_on_colab_t4"] is True
+    assert spec["verification_scope"] == "reference_smoke_only_not_all_runtimes"
     assert spec["smoke_verification"]["run_id"] == "t4-smoke-20261214T153128Z-df9c2a"
+    assert spec["smoke_verification"]["commit_sha"] == "18fb2ce4de81c5c39724ea9b2885d4d1cb8acd46"
     assert spec["is_strict_transitive_lockfile"] is False
     assert "preinstalled" in spec["colab_torch_policy"].lower()
     assert spec["base_model"]["identifier"] == "Qwen/Qwen2.5-1.5B-Instruct"
@@ -186,6 +188,10 @@ def test_preflight_ready_on_valid_fake_t4_without_model_or_dataset_download(
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "READY"
     assert report["verified_on_colab_t4"] is True
+    assert report["reference_recipe_verified_on_colab_t4"] is True
+    assert report["current_runtime_preflight_passed"] is True
+    # Fake runtime uses torch==2.8.0 (and host python), so it does not claim exact verified smoke env match
+    assert report["current_runtime_matches_verified_smoke"] is False
     assert report["cuda_available"] is True
     assert report["gpu_name"] == "Tesla T4"
     assert report["model_id"] == "Qwen/Qwen2.5-1.5B-Instruct"

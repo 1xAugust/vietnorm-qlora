@@ -1,0 +1,80 @@
+{
+  "schema_version": "1",
+  "fixture_name": "semantic_preservation_synthetic",
+  "provenance": "100% author-constructed synthetic Vietnamese examples created for VietNorm-QLoRA Issue #8; contains zero ViLexNorm rows and zero personal or real-user data.",
+  "license": "MIT (same license as repository)",
+  "records": [
+    {
+      "id": "SYN-CLEAN-01",
+      "category": "unchanged_clean",
+      "original": "Hôm nay thời tiết mát mẻ và dễ chịu.",
+      "normalized": "Hôm nay thời tiết mát mẻ và dễ chịu."
+    },
+    {
+      "id": "SYN-CLEAN-02",
+      "category": "unchanged_number_punct",
+      "original": "Cuộc họp bắt đầu lúc 8:30 tại phòng A2.",
+      "normalized": "Cuộc họp bắt đầu lúc 8:30 tại phòng A2."
+    },
+    {
+      "id": "SYN-CLEAN-03",
+      "category": "unchanged_url",
+      "original": "Bạn kiểm tra tài liệu tại https://example.org/hd-01 nhé!",
+      "normalized": "Bạn kiểm tra tài liệu tại https://example.org/hd-01 nhé!"
+    },
+    {
+      "id": "SYN-CLEAN-04",
+      "category": "unchanged_emoji",
+      "original": "Chúc mừng hoàn thành bài tập lớn 😊🎉",
+      "normalized": "Chúc mừng hoàn thành bài tập lớn 😊🎉"
+    },
+    {
+      "id": "SYN-CLEAN-05",
+      "category": "unchanged_proper_noun",
+      "original": "Sinh viên HaUI tham gia hội thảo AI tại Hà Nội.",
+      "normalized": "Sinh viên HaUI tham gia hội thảo AI tại Hà Nội."
+    },
+    {
+      "id": "SYN-NORM-NUM-01",
+      "category": "mixed_number_preservation",
+      "original": "mik nộp bài lúc 14/12/2026 đạt 9.5 điểm",
+      "normalized": "mình nộp bài lúc 14/12/2026 đạt 9.5 điểm"
+    },
+    {
+      "id": "SYN-NORM-URL-01",
+      "category": "mixed_url_preservation",
+      "original": "bn xem link https://example.com/v2?id=10 nha",
+      "normalized": "bạn xem link https://example.com/v2?id=10 nha"
+    },
+    {
+      "id": "SYN-NORM-EMOJI-01",
+      "category": "mixed_emoji_preservation",
+      "original": "hnay vui quá trời lun 🔥👏",
+      "normalized": "hôm nay vui quá trời luôn 🔥👏"
+    },
+    {
+      "id": "SYN-NORM-ENTITY-01",
+      "category": "mixed_proper_noun_preservation",
+      "original": "ko thấy bạn Minh An ở thư viện Bách Khoa",
+      "normalized": "không thấy bạn Minh An ở thư viện Bách Khoa"
+    },
+    {
+      "id": "SYN-NORM-TAG-01",
+      "category": "mixed_handle_hashtag",
+      "original": "nt cho @nhom_ai về mục #BTL được ko?",
+      "normalized": "nhắn tin cho @nhom_ai về mục #BTL được không?"
+    },
+    {
+      "id": "SYN-NORM-PUNCT-01",
+      "category": "mixed_punctuation_preservation",
+      "original": "sao bn chưa gửi file (bản 2) vậy?!",
+      "normalized": "sao bạn chưa gửi file (bản 2) vậy?!"
+    },
+    {
+      "id": "SYN-NORM-PCT-01",
+      "category": "mixed_percent_currency",
+      "original": "giảm 25% cho đơn từ 500k đúng ko",
+      "normalized": "giảm 25% cho đơn từ 500k đúng không"
+    }
+  ]
+}

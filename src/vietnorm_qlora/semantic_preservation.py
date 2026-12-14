@@ -1,11 +1,13 @@
 """Heuristic over-normalization and semantic preservation checks (Issue #8).
 
 Automatic checks detect surface edits on unchanged sentences and changes to protected spans
-(numbers, URLs, emojis, proper nouns/handles, punctuation). They do NOT prove semantic equivalence
-and must stay separated from human-evaluation judgments.
+(numbers, URLs, emojis, proper nouns/handles, punctuation), including spurious insertions when
+an element was absent from both input and gold. They do NOT prove semantic equivalence and must
+stay separated from human-evaluation judgments.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -13,8 +15,8 @@ from typing import Any
 
 from .evaluation import validate_records
 
-PRESERVATION_SCHEMA_VERSION = "1"
-TAXONOMY_VERSION = "1"
+PRESERVATION_SCHEMA_VERSION = "1.1"
+TAXONOMY_VERSION = "1.1"
 
 OVER_NORMALIZATION_TAXONOMY: dict[str, dict[str, str]] = {
     "unnecessary_edit_on_clean": {
@@ -22,33 +24,34 @@ OVER_NORMALIZATION_TAXONOMY: dict[str, dict[str, str]] = {
         "automatic_signal": "exact surface comparison on unchanged subset",
     },
     "number_changed": {
-        "description": "Numeric literals (integers, decimals, dates, percentages) were altered.",
-        "automatic_signal": "ordered regex extraction outside URLs",
+        "description": "Numeric literals (signed numbers, decimals, dates, percentages) were altered or hallucinated.",
+        "automatic_signal": "ordered signed-number extraction outside URLs",
     },
     "url_changed": {
-        "description": "HTTP/HTTPS or www URLs were modified, truncated, or corrupted.",
-        "automatic_signal": "ordered URL extraction",
+        "description": "HTTP/HTTPS or www URLs were modified, truncated, or hallucinated.",
+        "automatic_signal": "ordered URL extraction preserving trailing sentence punctuation",
     },
     "emoji_changed": {
-        "description": "Emoji symbols were removed, replaced, or inserted.",
+        "description": "Emoji symbols were removed, replaced, or unexpectedly inserted.",
         "automatic_signal": "ordered Unicode emoji codepoint extraction",
     },
     "proper_noun_changed": {
-        "description": "Capitalized entity/acronym tokens or @/# tags were altered.",
+        "description": "Capitalized entity/acronym tokens or @/# tags were altered or unexpectedly inserted.",
         "automatic_signal": "heuristic capitalized token / handle extraction outside URLs",
     },
     "punctuation_changed": {
-        "description": "Structural or sentence-ending punctuation marks were altered.",
-        "automatic_signal": "ordered punctuation extraction outside URLs and numeric tokens",
+        "description": "Structural or sentence-ending punctuation marks (including trailing URL punctuation) were altered or inserted.",
+        "automatic_signal": "ordered punctuation extraction outside URLs (excluding trailing URL punct) and numeric literals",
     },
 }
 
 _URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>()]+", re.IGNORECASE)
 _TRAILING_URL_PUNCT = ".,!?;:)\"'”’"
-_NUMBER_RE = re.compile(r"\d+(?:[.,:/-]\d+)*%?")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_À-ỹ])[-+]?\d+(?:[.,:/-]\d+)*%?")
 _HANDLE_RE = re.compile(r"[@#][A-Za-z0-9_À-ỹ-]+")
 _WORD_OR_SENT_END_RE = re.compile(r"[.!?]+|\w+(?:[-_]\w+)*", re.UNICODE)
 _PUNCT_RE = re.compile(r"[.,!?;:()\[\]\"'“”‘’—–-]")
+_SAFE_RECORD_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,48}$")
 
 
 def _nfc(text: str) -> str:
@@ -56,7 +59,14 @@ def _nfc(text: str) -> str:
 
 
 def _strip_urls(text: str) -> str:
-    return _URL_RE.sub(" ", text)
+    """Remove matched URL bodies while preserving trailing sentence punctuation."""
+    def _repl(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        stripped = raw.rstrip(_TRAILING_URL_PUNCT)
+        trailing = raw[len(stripped) :]
+        return " " + trailing
+
+    return _URL_RE.sub(_repl, text)
 
 
 def extract_urls(text: str) -> list[str]:
@@ -118,17 +128,52 @@ def extract_punctuation(text: str) -> list[str]:
     return _PUNCT_RE.findall(cleaned)
 
 
-_EXTRACTORS: tuple[tuple[str, str, Any], ...] = (
-    ("numbers", "number_changed", extract_numbers),
-    ("urls", "url_changed", extract_urls),
-    ("emojis", "emoji_changed", extract_emojis),
-    ("proper_nouns", "proper_noun_changed", extract_proper_nouns),
-    ("punctuation", "punctuation_changed", extract_punctuation),
+_EXTRACTORS: tuple[tuple[str, str, Any, str], ...] = (
+    (
+        "numbers",
+        "number_changed",
+        extract_numbers,
+        "Signed/unsigned numeric literals outside URLs (regex-based).",
+    ),
+    (
+        "urls",
+        "url_changed",
+        extract_urls,
+        "HTTP/HTTPS and www URLs excluding trailing sentence punctuation.",
+    ),
+    (
+        "emojis",
+        "emoji_changed",
+        extract_emojis,
+        "Unicode emoji codepoint ranges; excludes ASCII emoticons like ':)'.",
+    ),
+    (
+        "proper_nouns",
+        "proper_noun_changed",
+        extract_proper_nouns,
+        "@/# tags, uppercase acronyms, and non-sentence-initial capitalized tokens (heuristic).",
+    ),
+    (
+        "punctuation",
+        "punctuation_changed",
+        extract_punctuation,
+        "Punctuation marks outside URLs and numeric literals (preserves URL-trailing punctuation).",
+    ),
 )
 
 
 def _ratio(num: int, den: int) -> float | None:
     return round(num / den, 6) if den > 0 else None
+
+
+def _safe_record_ref(row: dict[str, Any], idx: int) -> str:
+    raw_id = row.get("id")
+    if isinstance(raw_id, str) and _SAFE_RECORD_ID_RE.fullmatch(raw_id):
+        return raw_id
+    if raw_id is not None:
+        digest = hashlib.sha256(str(raw_id).encode("utf-8")).hexdigest()[:12]
+        return f"hashed-{digest}"
+    return f"row-{idx:05d}"
 
 
 def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -140,8 +185,10 @@ def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
     unchanged_exact = 0
     unchanged_changed = 0
 
-    inv_tested = {name: 0 for name, _, _ in _EXTRACTORS}
-    inv_preserved = {name: 0 for name, _, _ in _EXTRACTORS}
+    inv_tested = {name: 0 for name, _, _, _ in _EXTRACTORS}
+    inv_preserved = {name: 0 for name, _, _, _ in _EXTRACTORS}
+    absent_tested = {name: 0 for name, _, _, _ in _EXTRACTORS}
+    spurious_inserted = {name: 0 for name, _, _, _ in _EXTRACTORS}
     category_counts = {cat: 0 for cat in OVER_NORMALIZATION_TAXONOMY}
     flagged_records: list[dict[str, Any]] = []
 
@@ -149,7 +196,6 @@ def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
         orig = _nfc(row["original"])
         gold = _nfc(row["normalized"])
         pred = _nfc(row["prediction"])
-        record_id = row.get("id", idx)
         row_violations: list[str] = []
 
         if orig == gold:
@@ -161,34 +207,52 @@ def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 category_counts["unnecessary_edit_on_clean"] += 1
                 row_violations.append("unnecessary_edit_on_clean")
 
-        for kind, cat_name, fn in _EXTRACTORS:
+        for kind, cat_name, fn, _ in _EXTRACTORS:
             orig_spans = fn(orig)
             gold_spans = fn(gold)
+            pred_spans = fn(pred)
             if gold_spans and orig_spans == gold_spans:
                 inv_tested[kind] += 1
-                if fn(pred) == gold_spans:
+                if pred_spans == gold_spans:
                     inv_preserved[kind] += 1
                 else:
                     category_counts[cat_name] += 1
                     row_violations.append(cat_name)
+            elif not orig_spans and not gold_spans:
+                absent_tested[kind] += 1
+                if pred_spans:
+                    spurious_inserted[kind] += 1
+                    category_counts[cat_name] += 1
+                    row_violations.append(f"{kind}_spurious_insertion")
 
         if row_violations:
             flagged_records.append(
                 {
-                    "record_id": record_id,
+                    "row_index": idx,
+                    "record_id": _safe_record_ref(row, idx),
                     "violations": row_violations,
                 }
             )
 
     invariant_checks = {}
-    for kind, _, _ in _EXTRACTORS:
+    for kind, _, _, scope_note in _EXTRACTORS:
         tested = inv_tested[kind]
         preserved = inv_preserved[kind]
+        abs_tested = absent_tested[kind]
+        abs_inserted = spurious_inserted[kind]
         invariant_checks[kind] = {
             "tested_count": tested,
             "preserved_count": preserved,
             "violated_count": tested - preserved,
             "preservation_rate": _ratio(preserved, tested),
+            "absent_tested_count": abs_tested,
+            "spurious_insertion_count": abs_inserted,
+            "absent_clean_rate": _ratio(abs_tested - abs_inserted, abs_tested),
+            "denominator_scope": (
+                f"preservation_rate denominator is rows where original and normalized share non-empty {kind}; "
+                f"absent_clean_rate denominator is rows where neither original nor normalized contains {kind}."
+            ),
+            "heuristic_scope": scope_note,
         }
 
     return {
@@ -203,14 +267,17 @@ def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 "exact_match_rate": _ratio(unchanged_exact, unchanged_count),
                 "over_normalized_count": unchanged_changed,
                 "over_normalization_rate": _ratio(unchanged_changed, unchanged_count),
+                "denominator_scope": "Rows where NFC(original) == NFC(normalized).",
             },
             "invariant_checks": invariant_checks,
+            "spurious_insertion_counts": spurious_inserted,
             "category_violation_counts": category_counts,
             "any_violation_count": len(flagged_records),
             "flagged_records": flagged_records,
         },
         "human_evaluation": {
             "status": "pending_human_review",
+            "semantic_equivalence_proven": False,
             "required_for_semantic_equivalence": True,
             "reviewed_count": 0,
             "rubric_fields": [
@@ -220,9 +287,10 @@ def evaluate_preservation(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 "reviewer_notes",
             ],
             "limitations": [
-                "Automatic checks verify surface preservation of clean inputs and extracted spans only.",
+                "Automatic checks detect surface edits, signed numeric changes, URL/trailing-punctuation changes, and spurious insertions only.",
+                "Automatic preservation checks are NOT equivalent to semantic equivalence.",
                 "Proper-noun detection relies on capitalization/@/# heuristics and may miss lowercase or sentence-initial entities.",
-                "Semantic drift, synonym substitution, and negation inversion (e.g. changing verb polarity) require human review.",
+                "Semantic drift, synonym substitution, and negation inversion require human review.",
             ],
         },
     }

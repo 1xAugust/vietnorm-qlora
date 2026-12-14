@@ -9,6 +9,9 @@ from vietnorm_qlora.evaluation import identity_baseline
 from vietnorm_qlora.semantic_preservation import (
     OVER_NORMALIZATION_TAXONOMY,
     evaluate_preservation,
+    extract_numbers,
+    extract_punctuation,
+    extract_urls,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +31,6 @@ def test_synthetic_fixture_has_clear_provenance_and_no_pii():
     assert len(records) >= 10
     clean = [r for r in records if r["original"] == r["normalized"]]
     assert len(clean) >= 5
-    # Verify no personal email addresses or 10-digit phone numbers appear
     raw_text = SYN_FIXTURE_PATH.read_text(encoding="utf-8")
     assert "@gmail." not in raw_text and "@yahoo." not in raw_text
 
@@ -50,17 +52,71 @@ def test_identity_baseline_achieves_expected_unchanged_and_invariant_scores():
         assert stats["tested_count"] >= 1, kind
         assert stats["preservation_rate"] == 1.0, kind
         assert stats["violated_count"] == 0, kind
+        assert stats["spurious_insertion_count"] == 0, kind
+        assert "denominator_scope" in stats
+        assert "heuristic_scope" in stats
 
-    # Human evaluation fields are cleanly separated from automatic checks
     assert human["status"] == "pending_human_review"
+    assert human["semantic_equivalence_proven"] is False
     assert human["required_for_semantic_equivalence"] is True
     assert human["reviewed_count"] == 0
-    assert len(human["limitations"]) >= 2
+    assert len(human["limitations"]) >= 3
+
+
+def test_signed_numbers_and_url_trailing_punctuation():
+    assert extract_numbers("nhiệt độ -5 độ vs +10% và 5 độ") == ["-5", "+10%", "5"]
+    assert extract_urls("Xem https://example.org/docs!") == ["https://example.org/docs"]
+    assert extract_punctuation("Xem https://example.org/docs!") == ["!"]
+
+    rows = [
+        {
+            "id": "SYN-SIGN-01",
+            "original": "nhiệt độ là -5 độ C",
+            "normalized": "nhiệt độ là -5 độ C",
+            "prediction": "nhiệt độ là 5 độ C",
+        },
+        {
+            "id": "SYN-URLP-01",
+            "original": "xem link https://example.org/v1.",
+            "normalized": "xem link https://example.org/v1.",
+            "prediction": "xem link https://example.org/v1",
+        },
+    ]
+    report = evaluate_preservation(rows)
+    counts = report["automatic_checks"]["category_violation_counts"]
+    assert counts["number_changed"] == 1
+    assert counts["punctuation_changed"] == 1
+    assert counts["url_changed"] == 0
+
+
+def test_detects_spurious_insertions_and_protects_arbitrary_record_id():
+    raw_secret_id = "day la cau raw text khong duoc lo trong bao cao"
+    rows = [
+        {
+            "id": raw_secret_id,
+            "original": "mik ko biet",
+            "normalized": "mình không biết",
+            "prediction": "mình không biết 99 😊 https://spam.example HaUI!",
+        }
+    ]
+    report = evaluate_preservation(rows)
+    auto = report["automatic_checks"]
+    ins = auto["spurious_insertion_counts"]
+    assert ins["numbers"] == 1
+    assert ins["emojis"] == 1
+    assert ins["urls"] == 1
+    assert ins["proper_nouns"] == 1
+    assert ins["punctuation"] == 1
+    assert auto["any_violation_count"] == 1
+    assert auto["flagged_records"][0]["record_id"].startswith("hashed-")
+
+    dumped = json.dumps(report, ensure_ascii=False)
+    assert raw_secret_id not in dumped
+    assert "spam.example" not in dumped
 
 
 def test_over_normalization_and_corrupted_spans_reflected_without_leaking_text():
     _, records = _load_synthetic_rows()
-    # Start from ideal normalized predictions, then inject specific over-normalization mistakes
     rows = [{**r, "prediction": r["normalized"]} for r in records]
     by_id = {r["id"]: r for r in rows}
     secret_marker = "BiMatKhongDuocIn"
@@ -87,10 +143,8 @@ def test_over_normalization_and_corrupted_spans_reflected_without_leaking_text()
     assert counts["punctuation_changed"] >= 1
     assert auto["any_violation_count"] == 6
 
-    # Summary JSON must NEVER echo raw text rows
     dumped = json.dumps(report, ensure_ascii=False)
     assert secret_marker not in dumped
-    assert "BiMatKhongDuocIn" not in dumped
 
 
 def test_preservation_report_is_deterministic_and_available_via_cli(tmp_path, capsys):

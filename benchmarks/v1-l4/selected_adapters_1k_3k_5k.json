@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "issue": 14,
+  "status": "locked_before_issue_15_evaluation",
+  "experiment_commit_sha": "43843a537af9d802af8c4116ca22174790b18297",
+  "benchmark_manifest_sha256": "9FA52B94BCDC40531A6B1561C47D86BA602438557915E31EE7FDF83C8758778F",
+  "base_model": {
+    "identifier": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "dataset": {
+    "identifier": "ngxtnhi/ViLexNorm",
+    "revision": "1070c6b9b00830fad278f48d9797df9ae1c942ac",
+    "audit_policy_version": "l4-v1",
+    "dev_sha256": "7c3ab53a7eaab888730f763493d4180e9c610eb28274ee95a56d486dd8dab162",
+    "test_sha256": "6d047bcf534acad9b9bc1a79a040a1f46817ae9d4dfa65cc8cab35c5c22039af"
+  },
+  "adapters": {
+    "1000": {
+      "run_id": "t4-qlora-1000-20261214T185207Z-66d739",
+      "bundle_zip_sha256": "362df34166d1e68fa63a0dc4cab3c72adb4bf08ac5f4a959947829281a7ca92a",
+      "train_sha256": "0e64edb476041f08186cb36296ae4710e69abca5cd14a5dd33fbba23db171d35",
+      "data_manifest_sha256": "b1ce1eeabc56c1700714e6a43cc52f6882e4e4b046ba15eb6b0e8dc691620db2",
+      "selected_checkpoint_dir": "checkpoint-250",
+      "selected_step": 250,
+      "selected_epoch": 2.0,
+      "train_loss": 0.27860274267196655,
+      "dev_eval_loss": 0.31629782915115356,
+      "adapter_model_safetensors_sha256": "ca4fd3a2c53b379c2e26c1c6305767214e4560589d6ebac23eabea846e7fde93",
+      "adapter_config_json_sha256": "178c63a3f21157f1ca865839a7404799dcb6418d371b08e4921af7f51b3767e1"
+    },
+    "3000": {
+      "run_id": "t4-qlora-3000-20261214T194556Z-0fa8f3",
+      "bundle_zip_sha256": "3555102fc1510888e8ac68a6c809f4ab07baff4f6313e57ad8d103c7648ac73a",
+      "train_sha256": "9c16746fe5b9dbadfe7df4dd06fe66d308f971f0dd2e7ec2c7a826c3f056e471",
+      "data_manifest_sha256": "6bf94fafe702acea20d1c251ce63ce5ce6b13c1f2225b96a6967a47f811c6560",
+      "selected_checkpoint_dir": "checkpoint-750",
+      "selected_step": 750,
+      "selected_epoch": 2.0,
+      "train_loss": 0.19936381030082703,
+      "dev_eval_loss": 0.22551560401916504,
+      "adapter_model_safetensors_sha256": "966de028c80ca35d4e9648811a2e7cbba17f6b090d81c89abda8193425a3c9c8",
+      "adapter_config_json_sha256": "d98104056f2a895f17e57a4ed74ef570ca6ff7fb402a08ecf8730c4440aad829"
+    },
+    "5000": {
+      "run_id": "t4-qlora-5000-20261215T035214Z-a948a1",
+      "bundle_zip_sha256": "5962b167f73be31a17e0add39641fb8080c7f2818497fd6da68b636b25b98918",
+      "train_sha256": "580879982ce12b2b3802b9437d37f1d66f1dd75dc407c9311ad21214c9b133bf",
+      "data_manifest_sha256": "9c9bc0ada07b358e70da26f2ae19e811b1dda5875f6656599d5ecb741b9d53cc",
+      "selected_checkpoint_dir": "checkpoint-1250",
+      "selected_step": 1250,
+      "selected_epoch": 2.0,
+      "train_loss": 0.1684241096019745,
+      "dev_eval_loss": 0.18102706968784332,
+      "adapter_model_safetensors_sha256": "83290eb60e6a35855bb9cf2fbbd5f16c3cd4bb6beb596f4e11196d86517bbc29",
+      "adapter_config_json_sha256": "6edbd7757b86fcda8d21e096956fbbf50581c132f60ace6b75a1d6527e8139f7"
+    }
+  }
+}

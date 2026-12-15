@@ -1,4 +1,5 @@
 """CLI that runs on CPU with only the standard library."""
+
 from __future__ import annotations
 
 import argparse

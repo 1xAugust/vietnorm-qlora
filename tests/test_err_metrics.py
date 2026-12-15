@@ -1,4 +1,5 @@
 """Production ERR metrics against the approved vectors and independent oracles."""
+
 from __future__ import annotations
 
 import json
@@ -213,8 +214,9 @@ def test_trivial_records_need_no_matching_resources() -> None:
 
 
 def test_no_shared_event_shortcut_is_exact() -> None:
-    source, gold, pred = ([f"{name}{i}" for i in range(size)] for name, size in
-                          (("a", 20), ("b", 40), ("c", 60)))
+    source, gold, pred = (
+        [f"{name}{i}" for i in range(size)] for name, size in (("a", 20), ("b", 40), ("c", 60))
+    )
     assert match_correction_events(source, gold, pred, MatchLimits(max_states=1)) == []
     # Small inputs never take the shortcut, so the limit applies to them.
     with pytest.raises(MatchLimitError, match="max_states=2"):

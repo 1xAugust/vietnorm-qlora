@@ -2,6 +2,7 @@
 
 Project conventions: not proven equivalent to the unpublished ViLexNorm evaluator.
 """
+
 from __future__ import annotations
 
 import unicodedata
@@ -123,9 +124,7 @@ class _OptimalAlignments:
             diagonal = delete = False
             if below is not None:
                 delete = cost + 1 + below[m - j] == total
-                diagonal = (
-                    j < m and cost + (self.a[i] != self.b[j]) + below[m - j - 1] == total
-                )
+                diagonal = j < m and cost + (self.a[i] != self.b[j]) + below[m - j - 1] == total
             insert = j < m and cost + 1 + rest[m - j - 1] == total
             result.append((j, diagonal, delete, insert))
         return result
@@ -159,9 +158,7 @@ def _build(
     layers = range(len(source) + 1)
     states = sum(len(to_gold.nodes(i)) * len(to_pred.nodes(i)) for i in layers)
     # Cheaper than a large DP: without a common event TP is 0.
-    if states > cells and not any(
-        _events_at(to_gold, i) & _events_at(to_pred, i) for i in layers
-    ):
+    if states > cells and not any(_events_at(to_gold, i) & _events_at(to_pred, i) for i in layers):
         return to_gold, to_pred, False
     _check("max_states", states, limits.max_states)
     return to_gold, to_pred, True
@@ -171,9 +168,7 @@ def _build(
 _Trace = list[dict[int, tuple[int, bytearray]]]
 
 
-def _solve(
-    gold: _OptimalAlignments, pred: _OptimalAlignments, trace: _Trace | None = None
-) -> int:
+def _solve(gold: _OptimalAlignments, pred: _OptimalAlignments, trace: _Trace | None = None) -> int:
     """Maximum number of shared events, keeping only two source layers of scores.
 
     Every edge of an optimal alignment ends in a node of an optimal alignment, so each

@@ -1,4 +1,5 @@
 """Unit tests for dataset data leakage and duplicate audit."""
+
 from __future__ import annotations
 
 import json
@@ -54,9 +55,7 @@ def _brute_force_oracle_internal(strings: list[str], threshold: float) -> int:
     return count
 
 
-def _brute_force_oracle_cross(
-    strings_a: list[str], strings_b: list[str], threshold: float
-) -> int:
+def _brute_force_oracle_cross(strings_a: list[str], strings_b: list[str], threshold: float) -> int:
     """Exact brute-force ground-truth oracle for cross-split near-duplicate search."""
     cfg = NearDuplicateConfig(threshold=threshold)
     canonical_a = [(s, canonicalize(s, cfg)) for s in strings_a]
@@ -98,7 +97,9 @@ def test_canonicalize_vietnamese_and_casefold():
     precomposed = "hóa"
     assert decomposed != precomposed
 
-    config = NearDuplicateConfig(unicode_normalization="NFC", case_fold=True, collapse_whitespace=True)
+    config = NearDuplicateConfig(
+        unicode_normalization="NFC", case_fold=True, collapse_whitespace=True
+    )
     c1 = canonicalize(decomposed, config)
     c2 = canonicalize(precomposed, config)
     assert c1 == c2 == "hóa"
@@ -316,7 +317,10 @@ def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
     clean_dir.mkdir()
     for name in ("train", "dev", "test"):
         (clean_dir / f"{name}.jsonl").write_text(
-            json.dumps({"original": f"{name} orig", "normalized": f"{name} norm"}, ensure_ascii=False) + "\n",
+            json.dumps(
+                {"original": f"{name} orig", "normalized": f"{name} norm"}, ensure_ascii=False
+            )
+            + "\n",
             encoding="utf-8",
         )
     (clean_dir / "manifest.json").write_text(
@@ -327,16 +331,20 @@ def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
                 **prepared_hashes(clean_dir),
             },
             ensure_ascii=False,
-        ) + "\n",
+        )
+        + "\n",
         encoding="utf-8",
     )
 
     # 1. Clean run -> exit 0
-    exit_code = audit_data.main([
-        "--data-dir", str(clean_dir),
-        "--update-manifest",
-        "--quiet",
-    ])
+    exit_code = audit_data.main(
+        [
+            "--data-dir",
+            str(clean_dir),
+            "--update-manifest",
+            "--quiet",
+        ]
+    )
     assert exit_code == 0
 
     report_path = clean_dir / "audit_report.json"
@@ -360,7 +368,8 @@ def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
     leaky_dir = tmp_path / "leaky"
     leaky_dir.mkdir()
     (leaky_dir / "train.jsonl").write_text(
-        json.dumps({"original": "leaked input", "normalized": "norm train"}, ensure_ascii=False) + "\n",
+        json.dumps({"original": "leaked input", "normalized": "norm train"}, ensure_ascii=False)
+        + "\n",
         encoding="utf-8",
     )
     (leaky_dir / "dev.jsonl").write_text(
@@ -368,21 +377,28 @@ def test_scripts_audit_data_clean_and_leaky_cli(tmp_path):
         encoding="utf-8",
     )
     (leaky_dir / "test.jsonl").write_text(
-        json.dumps({"original": "leaked input", "normalized": "norm test"}, ensure_ascii=False) + "\n",
+        json.dumps({"original": "leaked input", "normalized": "norm test"}, ensure_ascii=False)
+        + "\n",
         encoding="utf-8",
     )
-    exit_leaky = audit_data.main([
-        "--data-dir", str(leaky_dir),
-        "--quiet",
-    ])
+    exit_leaky = audit_data.main(
+        [
+            "--data-dir",
+            str(leaky_dir),
+            "--quiet",
+        ]
+    )
     assert exit_leaky == 1
 
     # With --allow-leakage -> exit 0
-    exit_allowed = audit_data.main([
-        "--data-dir", str(leaky_dir),
-        "--allow-leakage",
-        "--quiet",
-    ])
+    exit_allowed = audit_data.main(
+        [
+            "--data-dir",
+            str(leaky_dir),
+            "--allow-leakage",
+            "--quiet",
+        ]
+    )
     assert exit_allowed == 0
 
 
@@ -396,20 +412,26 @@ def test_update_manifest_missing_or_invalid_fails(tmp_path):
         )
 
     # Missing manifest with --update-manifest must return nonzero (2)
-    exit_code = audit_data.main([
-        "--data-dir", str(data_dir),
-        "--update-manifest",
-        "--quiet",
-    ])
+    exit_code = audit_data.main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--update-manifest",
+            "--quiet",
+        ]
+    )
     assert exit_code == 2
 
     # Invalid JSON manifest must return nonzero (2)
     (data_dir / "manifest.json").write_text("invalid json content {{{", encoding="utf-8")
-    exit_invalid = audit_data.main([
-        "--data-dir", str(data_dir),
-        "--update-manifest",
-        "--quiet",
-    ])
+    exit_invalid = audit_data.main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--update-manifest",
+            "--quiet",
+        ]
+    )
     assert exit_invalid == 2
 
 
@@ -451,18 +473,26 @@ def test_prepare_data_with_audit_flag(tmp_path, monkeypatch):
     install_fake_datasets(monkeypatch, FakeDataset(rows))
 
     out_dir = tmp_path / "prep_audit"
-    prepare_data.main([
-        "--source", "hf",
-        "--output-dir", str(out_dir),
-        "--audit",
-        "--near-threshold", "0.85",
-    ])
+    prepare_data.main(
+        [
+            "--source",
+            "hf",
+            "--output-dir",
+            str(out_dir),
+            "--audit",
+            "--near-threshold",
+            "0.85",
+        ]
+    )
 
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "data_leakage_audit" in manifest
     assert manifest["data_leakage_audit"]["status"] == "PASS"
     assert manifest["data_leakage_audit"]["near_duplicate_config"]["threshold"] == 0.85
-    assert manifest["data_leakage_audit"]["cross_split_collisions"]["train-test"]["exact_original"] == 0
+    assert (
+        manifest["data_leakage_audit"]["cross_split_collisions"]["train-test"]["exact_original"]
+        == 0
+    )
 
 
 def test_vietnorm_cli_audit_subcommand(tmp_path, capsys):
@@ -470,7 +500,10 @@ def test_vietnorm_cli_audit_subcommand(tmp_path, capsys):
     data_dir.mkdir()
     for name in ("train", "dev", "test"):
         (data_dir / f"{name}.jsonl").write_text(
-            json.dumps({"original": f"{name} text", "normalized": f"{name} target"}, ensure_ascii=False) + "\n",
+            json.dumps(
+                {"original": f"{name} text", "normalized": f"{name} target"}, ensure_ascii=False
+            )
+            + "\n",
             encoding="utf-8",
         )
 
@@ -583,7 +616,16 @@ def test_prepare_data_audit_covers_train_rows_removed_by_max_train(tmp_path, mon
 
 def test_prepare_data_allow_leakage_is_explicit_and_recorded(tmp_path, monkeypatch):
     install_fake_datasets(monkeypatch, FakeDataset(_prepared_rows("bí mật test")))
-    args = ["--source", "hf", "--output-dir", str(tmp_path), "--audit", "--allow-leakage", "--max-train", "1"]
+    args = [
+        "--source",
+        "hf",
+        "--output-dir",
+        str(tmp_path),
+        "--audit",
+        "--allow-leakage",
+        "--max-train",
+        "1",
+    ]
     assert prepare_data.main(args) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     audit = manifest["data_leakage_audit"]
@@ -605,9 +647,7 @@ def test_manifest_audit_from_files_records_its_scope(tmp_path):
             json.dumps({"original": f"{name} orig", "normalized": f"{name} n"}) + "\n",
             encoding="utf-8",
         )
-    (tmp_path / "manifest.json").write_text(
-        json.dumps(prepared_hashes(tmp_path)), encoding="utf-8"
-    )
+    (tmp_path / "manifest.json").write_text(json.dumps(prepared_hashes(tmp_path)), encoding="utf-8")
     assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["data_leakage_audit"]["audit_scope"] == "split_files"
@@ -721,17 +761,20 @@ def test_audit_rejects_hybrid_multiturn_and_nonstandard_sft_rows(tmp_path, capsy
     )
     for name in ("dev", "test"):
         (tmp_path / f"{name}.jsonl").write_text(
-            json.dumps(prepare_data.format_example({"original": f"{name} a", "normalized": f"{name} b"})) + "\n",
+            json.dumps(
+                prepare_data.format_example({"original": f"{name} a", "normalized": f"{name} b"})
+            )
+            + "\n",
             encoding="utf-8",
         )
-    (tmp_path / "manifest.json").write_text(
-        json.dumps(prepared_hashes(tmp_path)), encoding="utf-8"
-    )
+    (tmp_path / "manifest.json").write_text(json.dumps(prepared_hashes(tmp_path)), encoding="utf-8")
     assert audit_data.main(["--data-dir", str(tmp_path), "--update-manifest", "--quiet"]) == 2
     err = capsys.readouterr().err
     assert "leaked" not in err
     assert not (tmp_path / "audit_report.json").exists()
-    assert "data_leakage_audit" not in json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert "data_leakage_audit" not in json.loads(
+        (tmp_path / "manifest.json").read_text(encoding="utf-8")
+    )
 
 
 def test_load_split_rows_rejects_mixed_raw_and_sft_rows(tmp_path):

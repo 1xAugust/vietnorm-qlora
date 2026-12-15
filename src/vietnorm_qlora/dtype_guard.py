@@ -1,11 +1,10 @@
 """Trainable parameter dtype inspection and FP16 GradScaler compatibility guard."""
+
 from __future__ import annotations
 
 from typing import Any
 
-_FLOATING_DTYPE_NAMES = frozenset(
-    {"float16", "bfloat16", "float32", "float64", "half", "bfloat"}
-)
+_FLOATING_DTYPE_NAMES = frozenset({"float16", "bfloat16", "float32", "float64", "half", "bfloat"})
 
 
 def _dtype_label(dtype: Any) -> str:
@@ -62,9 +61,7 @@ def collect_parameter_dtypes(model: Any) -> dict[str, Any]:
             trainable_tensors += 1
             trainable_elements += numel
             trainable_by_dtype[label] = trainable_by_dtype.get(label, 0) + 1
-            trainable_elements_by_dtype[label] = (
-                trainable_elements_by_dtype.get(label, 0) + numel
-            )
+            trainable_elements_by_dtype[label] = trainable_elements_by_dtype.get(label, 0) + numel
         else:
             frozen_tensors += 1
             frozen_by_dtype[label] = frozen_by_dtype.get(label, 0) + 1
@@ -99,7 +96,9 @@ def ensure_fp16_compatible_trainable_dtypes(
 ) -> dict[str, Any]:
     """Cast only trainable floating-point parameters to float32 when fp16 GradScaler is enabled."""
     if fp16 and bf16:
-        raise ValueError("Invalid mixed precision configuration: fp16 and bf16 cannot both be True.")
+        raise ValueError(
+            "Invalid mixed precision configuration: fp16 and bf16 cannot both be True."
+        )
 
     if not _has_parameter_inspection_api(model):
         empty = collect_parameter_dtypes(model)

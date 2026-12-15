@@ -1,4 +1,5 @@
 """CLI entry point for controlled QLoRA 1k/3k/5k adapter evaluation (Issue #15)."""
+
 from __future__ import annotations
 
 import argparse
@@ -24,11 +25,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--reference-split", type=Path, required=True)
     p.add_argument("--split", choices=("dev", "test"), default="test")
     p.add_argument("--subset-size", type=int, choices=SUPPORTED_SUBSET_SIZES, required=True)
-    p.add_argument("--adapter-dir", type=Path, help="Directory holding selected adapter_model.safetensors")
-    p.add_argument("--adapter-registry", type=Path, help="Optional locked selected_adapters_1k_3k_5k.json")
-    p.add_argument("--expected-adapter-sha256", help="Optional expected SHA-256 of adapter_model.safetensors")
-    p.add_argument("--compare-predictions", type=Path, help="Optional baseline predictions JSONL for vs-baseline counts")
-    p.add_argument("--out", type=Path, help="Output directory for predictions, manifest, summary and error buckets")
+    p.add_argument(
+        "--adapter-dir", type=Path, help="Directory holding selected adapter_model.safetensors"
+    )
+    p.add_argument(
+        "--adapter-registry", type=Path, help="Optional locked selected_adapters_1k_3k_5k.json"
+    )
+    p.add_argument(
+        "--expected-adapter-sha256", help="Optional expected SHA-256 of adapter_model.safetensors"
+    )
+    p.add_argument(
+        "--compare-predictions",
+        type=Path,
+        help="Optional baseline predictions JSONL for vs-baseline counts",
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        help="Output directory for predictions, manifest, summary and error buckets",
+    )
     p.add_argument("--run-id", help="Optional explicit run_id")
     p.add_argument("--precision", choices=SUPPORTED_PRECISIONS, default="nf4")
     p.add_argument("--batch-size", type=int, default=4)
@@ -55,7 +70,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.adapter_dir is None or args.out is None:
-            p.error("--adapter-dir and --out are required unless --recompute-from-predictions is used.")
+            p.error(
+                "--adapter-dir and --out are required unless --recompute-from-predictions is used."
+            )
 
         summary = evaluate_qlora_adapter(
             benchmark_manifest_path=args.benchmark_manifest,

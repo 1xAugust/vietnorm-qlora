@@ -1,4 +1,5 @@
 """Check the ERR specification, its JSON fixtures and its result tables against each other."""
+
 from __future__ import annotations
 
 import itertools

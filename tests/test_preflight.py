@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #9 QLoRA environment lock and preflight checks."""
+
 from __future__ import annotations
 
 import json
@@ -77,9 +78,11 @@ def _make_valid_modules(*, cuda_available: bool = True, legacy_trl: bool = False
     trl_mod.__version__ = "0.12.0" if legacy_trl else "0.29.1"
 
     if legacy_trl:
+
         def SFTConfig(*, output_dir="", num_train_epochs=2, max_seq_length=512):
             return None
     else:
+
         def SFTConfig(
             *,
             output_dir="",
@@ -229,7 +232,9 @@ def test_preflight_detects_legacy_trl_api_incompatibility(audited_dir, monkeypat
         import_fn=lambda name: fake_mods[name],
     )
     assert code == 2
-    assert any("max_length" in err and "completion_only_loss" in err for err in report["api_errors"])
+    assert any(
+        "max_length" in err and "completion_only_loss" in err for err in report["api_errors"]
+    )
 
 
 def test_preflight_flags_truncation_risk_without_leaking_text(tmp_path, monkeypatch):
@@ -241,9 +246,7 @@ def test_preflight_flags_truncation_risk_without_leaking_text(tmp_path, monkeypa
         {"original": "test câu ngắn", "normalized": "test câu ngắn", "type": "test"},
     ]
     install_fake_datasets(monkeypatch, FakeDataset(rows))
-    assert (
-        prepare_data.main(["--source", "hf", "--audit", "--output-dir", str(tmp_path)]) == 0
-    )
+    assert prepare_data.main(["--source", "hf", "--audit", "--output-dir", str(tmp_path)]) == 0
     fake_mods = _make_valid_modules(cuda_available=True)
     code, report = preflight.run_preflight(
         tmp_path / "train.jsonl",
@@ -269,6 +272,7 @@ def test_model_revision_is_forwarded_without_changing_defaults(audited_dir, tmp_
     fake_mods["datasets"].load_dataset = lambda kind, data_files: FakeDatasetObj(
         train="tr", validation="va"
     )
+
     def fake_model(model_id, **kw):
         captured["model"] = (model_id, kw)
         return types.SimpleNamespace(config=types.SimpleNamespace(use_cache=True))

@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #12 untuned Qwen baseline runner and shared inference contract."""
+
 from __future__ import annotations
 
 import hashlib
@@ -322,7 +323,9 @@ def test_qwen_baseline_single_run_locks_inference_contract_and_multi_eos(
 
     pred_lines = [
         json.loads(line)
-        for line in (out_dir / "baseline_predictions.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (out_dir / "baseline_predictions.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert [r["prediction"] for r in pred_lines] == [
         "mình vui",

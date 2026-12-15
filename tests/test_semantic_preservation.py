@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #8 semantic preservation and over-normalization checks."""
+
 from __future__ import annotations
 
 import json
@@ -153,7 +154,9 @@ def test_preservation_report_is_deterministic_and_available_via_cli(tmp_path, ca
     assert evaluate_preservation(rows) == evaluate_preservation(rows)
 
     jsonl_path = tmp_path / "preds.jsonl"
-    jsonl_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    jsonl_path.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8"
+    )
     main(["evaluate", "--file", str(jsonl_path), "--preservation", "--no-correction-events"])
     out = json.loads(capsys.readouterr().out)
     assert "preservation_report" in out

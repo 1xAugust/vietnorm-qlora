@@ -5,6 +5,7 @@ Automatic checks detect surface edits on unchanged sentences and changes to prot
 an element was absent from both input and gold. They do NOT prove semantic equivalence and must
 stay separated from human-evaluation judgments.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -60,6 +61,7 @@ def _nfc(text: str) -> str:
 
 def _strip_urls(text: str) -> str:
     """Remove matched URL bodies while preserving trailing sentence punctuation."""
+
     def _repl(match: re.Match[str]) -> str:
         raw = match.group(0)
         stripped = raw.rstrip(_TRAILING_URL_PUNCT)
@@ -87,11 +89,7 @@ def extract_emojis(text: str) -> list[str]:
     emojis: list[str] = []
     for ch in _nfc(text):
         cp = ord(ch)
-        if (
-            0x1F300 <= cp <= 0x1FAFF
-            or 0x2600 <= cp <= 0x27BF
-            or 0x1F1E6 <= cp <= 0x1F1FF
-        ):
+        if 0x1F300 <= cp <= 0x1FAFF or 0x2600 <= cp <= 0x27BF or 0x1F1E6 <= cp <= 0x1F1FF:
             emojis.append(ch)
     return emojis
 
@@ -113,7 +111,9 @@ def extract_proper_nouns(text: str) -> list[str]:
             continue
         is_acronym = len(tok) >= 2 and sum(1 for c in tok if c.isupper()) >= 2
         starts_upper = tok[0].isalpha() and tok[0].isupper()
-        if starts_upper and (is_acronym or not at_sentence_start or word_pos > 0 and not at_sentence_start):
+        if starts_upper and (
+            is_acronym or not at_sentence_start or word_pos > 0 and not at_sentence_start
+        ):
             entities.append(tok)
         elif is_acronym:
             entities.append(tok)

@@ -1,4 +1,5 @@
 """CLI entry point for the untuned Qwen2.5-1.5B-Instruct baseline (Issue #12)."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +20,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--reference-split", type=Path, required=True)
     p.add_argument("--split", choices=("dev", "test"), default="test")
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--run-id", help="Optional explicit run_id recorded in baseline_run_manifest.json")
+    p.add_argument(
+        "--run-id", help="Optional explicit run_id recorded in baseline_run_manifest.json"
+    )
     p.add_argument(
         "--precision",
         choices=SUPPORTED_PRECISIONS,

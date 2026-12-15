@@ -6,5 +6,10 @@ authors:
   - name: "VietNorm-QLoRA Contributors"
 version: "0.1.0"
 license: MIT
-repository-code: 'https://github.com/1xAugust/vietnorm-qlora'
-# TODO: Thay OWNER bằng tài khoản hoặc tổ chức chính thức trước lần phát hành công khai đầu tiên.
+repository-code: "https://github.com/1xAugust/vietnorm-qlora"
+url: "https://github.com/1xAugust/vietnorm-qlora"
+keywords:
+  - vietnamese
+  - lexical-normalization
+  - qlora
+  - vilexnorm

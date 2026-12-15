@@ -8,7 +8,14 @@ Dataset nguồn là **ViLexNorm**, corpus cho bài toán chuẩn hóa từ vựn
 - Bản mirror trên Hugging Face: https://huggingface.co/datasets/visolex/ViLexNorm
 - Bài báo: https://aclanthology.org/2024.eacl-long.85/
 
-ViLexNorm được phát hành theo **CC BY-NC-SA 4.0**. Dataset **không thuộc giấy phép MIT** chỉ vì code của dự án dùng MIT. Không sao chép toàn bộ corpus vào repository công khai và không mặc định coi dataset là phù hợp cho mục đích thương mại. Trước khi phân phối lại hoặc triển khai, phải kiểm tra attribution, provenance, quyền sử dụng và các điều kiện áp dụng. Model được training từ corpus có thể cần đánh giá pháp lý và chính sách riêng.
+ViLexNorm được phát hành theo **CC BY-NC-SA 4.0**. Dataset **không thuộc giấy phép MIT** chỉ vì code của dự án dùng MIT. Không sao chép toàn bộ corpus vào repository công khai và không mặc định coi dataset là phù hợp cho mục đích thương mại. Trước khi phân phối lại hoặc triển khai, phải kiểm tra attribution, provenance, quyền sử dụng và các điều kiện áp dụng.
+
+### Quyết định bằng văn bản về giấy phép và quyền phân phối adapter
+
+- **Mã nguồn repository (`vietnorm-qlora`):** Giấy phép **MIT** ([LICENSE](LICENSE)).
+- **Mô hình nền (`Qwen/Qwen2.5-1.5B-Instruct` @ `989aa7980e4cf806f80c7fef2b1adb7bc71aa306`):** Giấy phép **Apache License 2.0** theo model card chính thức trên Hugging Face.
+- **Dữ liệu huấn luyện/đánh giá (`ngxtnhi/ViLexNorm` @ `1070c6b9b00830fad278f48d9797df9ae1c942ac`):** Giấy phép **CC BY-NC-SA 4.0** (phi thương mại, ghi công nguồn và chia sẻ tương thích).
+- **Quyết định đối với trained LoRA adapters (`1k/3k/5k`):** Do được tinh chỉnh trực tiếp trên `ngxtnhi/ViLexNorm`, mọi adapter sinh ra chỉ được sử dụng cho mục đích nghiên cứu học thuật phi thương mại, phải ghi công tác giả ViLexNorm và tuân thủ điều kiện ShareAlike **CC BY-NC-SA 4.0** (không thuộc MIT và không được cấp phép thương mại). Để tránh phân phối nhầm dữ liệu hạn chế hoặc weight chưa qua duyệt phát hành, các tệp `.safetensors`, checkpoint, raw predictions JSONL và các split ViLexNorm **không** được commit lên GitHub; checksum và provenance của ba adapter đã nghiệm thu được khóa tại [benchmarks/v1-l4/selected_adapters_1k_3k_5k.json](benchmarks/v1-l4/selected_adapters_1k_3k_5k.json).
 
 ## Revision và cấu trúc split
 

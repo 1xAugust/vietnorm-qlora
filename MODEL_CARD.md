@@ -26,7 +26,7 @@ Dựa trên kết quả trên tập **Dev (`1,050` mẫu)** khóa trước khi �
 
 - **Mục đích hợp lệ:** Nghiên cứu học thuật, tái lập thực nghiệm NLP tiếng Việt, demo phi thương mại có gắn thông báo giới hạn.
 - **Ngoài phạm vi (Out-of-Scope):** Không dùng trong hệ thống sản xuất thương mại, y tế, pháp lý hoặc tự động chỉnh sửa văn bản có rủi ro cao mà không có người kiểm duyệt.
-- **Quyền phân phối adapter:** Adapter huấn luyện từ `ngxtnhi/ViLexNorm` chịu điều kiện phi thương mại / ghi công / chia sẻ tương thích **CC BY-NC-SA 4.0** (tách biệt với giấy phép **MIT** của mã nguồn và **Apache-2.0** của base model). Weight `.safetensors` không được đưa vào repository Git.
+- **Quyền phân phối adapter:** Việc giấy phép dữ liệu **CC BY-NC-SA 4.0** (`ngxtnhi/ViLexNorm`) có áp dụng trực tiếp lên trọng số LoRA đã huấn luyện hay không không được mặc định tự động kết luận mà cần rà soát pháp lý riêng trước khi phát hành trọng số công khai. Theo chính sách thận trọng hiện tại của dự án, các adapter không được phát hành dưới giấy phép **MIT** của mã nguồn (cũng như tách biệt với **Apache-2.0** của base model), chỉ dùng cho nghiên cứu học thuật phi thương mại, và các file `.safetensors` không được đưa vào repository Git.
 
 ## 4. Hạn chế kỹ thuật và rủi ro
 

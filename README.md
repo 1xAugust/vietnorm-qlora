@@ -2,7 +2,7 @@
 
 **Bộ công cụ nghiên cứu mã nguồn mở cho các thí nghiệm fine-tuning một LLM nhỏ bằng QLoRA để chuẩn hóa văn bản tiếng Việt không trang trọng.**
 
-**Trạng thái: research starter / pre-training.** Repository hiện cung cấp bộ đánh giá chạy được trên CPU, identity baseline, script chuẩn bị dữ liệu có seed cấu hình được và một công thức QLoRA thử nghiệm cho `Qwen/Qwen2.5-1.5B-Instruct`. Công thức GPU **chưa được xác minh end-to-end**. Repository chưa phát hành trained adapter, benchmark của model hoặc tuyên bố cải thiện chất lượng.
+**Trạng thái: đã hoàn tất thực nghiệm QLoRA 1k/3k/5k và đánh giá có kiểm soát trên Google Colab NVIDIA Tesla T4 (chưa phát hành tag release hoặc weight công khai).** Repository cung cấp pipeline chuẩn bị dữ liệu và audit `ngxtnhi/ViLexNorm` không rò rỉ dữ liệu, đặc tả metric `ERR v2` & `Semantic Preservation v1.1`, protocol benchmark khóa `v1-l4`, script huấn luyện/đánh giá QLoRA 4-bit NF4 cho `Qwen/Qwen2.5-1.5B-Instruct` và báo cáo kết quả đã xác minh bằng tái tính CPU trên `6/6` run thực nghiệm. Chi tiết kết quả và mô hình xem [MODEL_CARD.md](MODEL_CARD.md) và [docs/results_summary.md](docs/results_summary.md).
 
 ## Chức năng hướng tới
 
@@ -17,7 +17,22 @@ Cặp trên chỉ dùng để minh họa, **không phải annotation chính th�
 - Hỗ trợ thí nghiệm QLoRA có thể tái lập với model mở cỡ nhỏ.
 - Đánh giá minh bạch bằng identity baseline, exact match và character error rate (CER).
 - Error Reduction Rate (ERR) và correction-event precision/recall theo [đặc tả dự án](docs/err_spec.md); chưa chứng minh tương thích với evaluator của bài báo.
-- Demo tương tác và adapter tải xuống nằm trong roadmap, chưa được phát hành.
+- Ba LoRA adapter (`1k/3k/5k`) đã được huấn luyện và đánh giá trên Tesla T4 theo [selected_adapters_1k_3k_5k.json](benchmarks/v1-l4/selected_adapters_1k_3k_5k.json); weight adapter không được commit vào Git (xem quy định giấy phép ở [DATA.md](DATA.md)).
+- Notebook tái lập thực nghiệm nằm tại [notebooks/vietnorm_qlora_reproducible_t4.ipynb](notebooks/vietnorm_qlora_reproducible_t4.ipynb).
+
+## Kết quả thực nghiệm đã xác minh (Held-out Test, `N = 1.045`)
+
+Đánh giá dưới cùng protocol khóa [benchmarks/v1-l4/benchmark_manifest.json](benchmarks/v1-l4/benchmark_manifest.json) (`SHA-256: 9FA52B94...`, `Qwen/Qwen2.5-1.5B-Instruct` @ `989aa79`, NF4, FP16 compute, greedy decoding, `batch_size=4`, `max_new_tokens=256`), tái tính xác minh trên CPU:
+
+| Hệ thống | Exact Match ↑ | CER ↓ | ERR (v2) ↑ | $D_s$ ↓ | Precision / Recall | Tham số cập nhật |
+|---|---:|---:|---:|---:|---|---:|
+| Identity Baseline (`#11`) | `0.000000` (0) | `0.099024` | `0.000000` | `2,404` | `null` / `0.000000` | — |
+| Untuned Qwen2.5-1.5B (`#12`) | `0.025837` (27) | `0.347757` | `-1.413894` | `5,803` | `0.054809` / `0.108569` | `0` |
+| QLoRA 1,000 (`ckpt-250`) | `0.407656` (426) | `0.058118` | `0.485441` | `1,237` | `0.630755` / `0.586938` | `1.1820%` (FP32) |
+| QLoRA 3,000 (`ckpt-750`) | `0.543541` (568) | `0.037551` | `0.641847` | `861` | `0.772328` / `0.694260` | `1.1820%` (FP32) |
+| **QLoRA 5,000 (`ckpt-1250`)** | **`0.589474` (616)** | **`0.033049`** | **`0.688020`** | **`750`** | **`0.792243` / `0.739185`** | **`1.1820%` (FP32)** |
+
+> Lưu ý: kết quả đo trên 1 hạt giống (`seed=42`) với số optimizer steps tỷ lệ kích thước tập train (`250/750/1250`), chưa kiểm định ý nghĩa thống kê đa seed; `ERR v2` là quy ước nội bộ (`paper_compatible=false`); `l4-v1` giữ 2 cảnh báo near-duplicate `dev-test`. Chi tiết Dev, VRAM và phân tích lỗi xem [docs/results_summary.md](docs/results_summary.md).
 
 ## Bắt đầu nhanh: không cần GPU hoặc dataset
 
@@ -29,6 +44,7 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -e '.[dev]'
 python -m ruff check .
+python -m ruff format --check .
 python -m pytest -q
 python -m vietnorm_qlora baseline "mik ko bt lm sao"
 python -m vietnorm_qlora evaluate --file data/examples.jsonl
@@ -73,7 +89,7 @@ Pipeline audit kiểm tra deterministic:
 
 ## Huấn luyện QLoRA (GPU / thử nghiệm)
 
-Chỉ chạy trên CUDA GPU phù hợp, ví dụ Colab T4 đã được cấp phát, trong một môi trường GPU tách biệt khỏi môi trường CPU dev (`envs/colab-t4-requirements.txt` / `envs/colab-t4.json` — bộ cấu hình tham chiếu chưa kiểm chứng end-to-end trên Colab T4, chưa phải lockfile tuyệt đối). Trên Colab, giữ nguyên `torch` có sẵn nếu thỏa `>=2.5,<2.10` và có CUDA, ngược lại cài `torch==2.8.0`. Không chạy công thức này trên máy chỉ có CPU hoặc máy có 8 GB RAM. Trước khi tải model hay training, chạy kiểm tra preflight không tải weights:
+- Bộ cấu hình tham chiếu cho GPU tại [envs/colab-t4-requirements.txt](envs/colab-t4-requirements.txt) và [envs/colab-t4.json](envs/colab-t4.json) đã kiểm chứng thực tế trên Google Colab Tesla T4 (Runtime 2026.01, Python 3.12.12, PyTorch 2.9.0+cu126, Transformers 4.57.6, TRL 0.29.1, PEFT 0.18.1, BitsAndBytes 0.49.2), kèm ép kiểu trainable adapter sang `float32` sau `SFTTrainer` để tương thích FP16 `GradScaler` trên T4 (`src/vietnorm_qlora/dtype_guard.py`). Không chạy công thức GPU này trên máy CPU hoặc 8 GB RAM. Trước khi tải model hay training, chạy kiểm tra preflight không tải weights:
 
 ```bash
 python scripts/train_qlora.py --train data/processed/train.jsonl --validation data/processed/dev.jsonl --preflight --preflight-out outputs/preflight_report.json

@@ -1,4 +1,5 @@
 """Minimal evaluation utilities. Not a reproduction of ViLexNorm ERR."""
+
 from __future__ import annotations
 
 

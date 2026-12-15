@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #13 smoke-run --max-steps support (without running GPU)."""
+
 from __future__ import annotations
 
 import json
@@ -65,7 +66,9 @@ def _install_smoke_trainer_stack(
         pad_token=None,
         eos_token="</s>",
         init_kwargs={},
-        save_pretrained=lambda out: (Path(out) / "tokenizer.json").write_text("{}", encoding="utf-8"),
+        save_pretrained=lambda out: (Path(out) / "tokenizer.json").write_text(
+            "{}", encoding="utf-8"
+        ),
     )
     captured: dict[str, object] = {"eval_called": False}
 
@@ -225,9 +228,7 @@ def test_missing_or_non_finite_smoke_loss_fails_and_records_status(
 def test_smoke_run_requires_exact_actual_steps_match(
     smoke_data_dir, tmp_path, monkeypatch, bad_step
 ):
-    _install_smoke_trainer_stack(
-        monkeypatch, train_loss=1.2, eval_loss=1.1, global_step=bad_step
-    )
+    _install_smoke_trainer_stack(monkeypatch, train_loss=1.2, eval_loss=1.1, global_step=bad_step)
     runs_root = tmp_path / "runs"
     with pytest.raises(RuntimeError, match="actual_steps=2"):
         train_qlora.main(

@@ -1,4 +1,5 @@
 """Experimental GPU QLoRA recipe; NOT YET verified end-to-end on Colab."""
+
 from __future__ import annotations
 
 import argparse
@@ -205,7 +206,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         hyperparameters=hyperparameters,
         quantization_config=quant_meta,
         lora_config=lora_meta,
-        environment={"packages": {}, "cuda_available": False, "gpu_name": None, "gpu_vram_gb": None},
+        environment={
+            "packages": {},
+            "cuda_available": False,
+            "gpu_name": None,
+            "gpu_vram_gb": None,
+        },
         smoke_run=args.max_steps > 0,
     )
 
@@ -344,9 +350,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if raw_steps is None:
             raw_steps = getattr(getattr(trainer, "state", None), "global_step", None)
         actual_steps = (
-            raw_steps
-            if isinstance(raw_steps, int) and not isinstance(raw_steps, bool)
-            else None
+            raw_steps if isinstance(raw_steps, int) and not isinstance(raw_steps, bool) else None
         )
         raw_train_loss = getattr(train_result, "training_loss", None)
         if raw_train_loss is None and isinstance(getattr(train_result, "metrics", None), dict):

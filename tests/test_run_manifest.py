@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #10 run manifest lifecycle, sanitization, and overwrite guards."""
+
 from __future__ import annotations
 
 import json
@@ -81,7 +82,9 @@ def _install_fake_gpu_stack(
         named_parameters=lambda: [
             (
                 "base.qweight",
-                _make_fake_param(1_000_000, False, element_size=1, quant_logical_shape=(2_000_000,)),
+                _make_fake_param(
+                    1_000_000, False, element_size=1, quant_logical_shape=(2_000_000,)
+                ),
             ),
             ("lora.A", _make_fake_param(10_000, True, element_size=2)),
         ],
@@ -265,7 +268,9 @@ def test_run_directory_exclusive_allocation_and_symlink_protection(
         allocate_run_dir(sym_target, "run-x")
 
 
-def test_failed_gpu_import_and_failed_preflight_lifecycle(l4_data_dir, tmp_path, monkeypatch, capsys):
+def test_failed_gpu_import_and_failed_preflight_lifecycle(
+    l4_data_dir, tmp_path, monkeypatch, capsys
+):
     # Case 1: Normal run fails on missing GPU package AFTER data gate PASS -> writes failed run_manifest.json
     real_import = __import__
 
@@ -285,7 +290,9 @@ def test_failed_gpu_import_and_failed_preflight_lifecycle(l4_data_dir, tmp_path,
             train_qlora.main(
                 train_args(l4_data_dir, "--out", str(runs_root), "--run-id", "fail-import")
             )
-    fail_imp = json.loads((runs_root / "fail-import" / "run_manifest.json").read_text(encoding="utf-8"))
+    fail_imp = json.loads(
+        (runs_root / "fail-import" / "run_manifest.json").read_text(encoding="utf-8")
+    )
     assert fail_imp["status"] == "failed"
     assert fail_imp["error"]["stage"] == "gpu_imports"
     assert fail_imp["error"]["type"] == "ImportError"
@@ -297,11 +304,15 @@ def test_failed_gpu_import_and_failed_preflight_lifecycle(l4_data_dir, tmp_path,
     out_dir = tmp_path / "no_ckpt_here"
     rc, attempts = run_without_heavy_modules(
         [
-            "--train", str(l4_data_dir / "train.jsonl"),
-            "--validation", str(l4_data_dir / "dev.jsonl"),
-            "--out", str(out_dir),
+            "--train",
+            str(l4_data_dir / "train.jsonl"),
+            "--validation",
+            str(l4_data_dir / "dev.jsonl"),
+            "--out",
+            str(out_dir),
             "--preflight",
-            "--preflight-out", str(preflight_file),
+            "--preflight-out",
+            str(preflight_file),
         ]
     )
     assert rc == 2
@@ -315,10 +326,13 @@ def test_failed_gpu_import_and_failed_preflight_lifecycle(l4_data_dir, tmp_path,
     assert (
         train_qlora.main(
             [
-                "--train", str(l4_data_dir / "train.jsonl"),
-                "--validation", str(l4_data_dir / "dev.jsonl"),
+                "--train",
+                str(l4_data_dir / "train.jsonl"),
+                "--validation",
+                str(l4_data_dir / "dev.jsonl"),
                 "--preflight",
-                "--preflight-out", str(preflight_file),
+                "--preflight-out",
+                str(preflight_file),
             ]
         )
         == 2
@@ -383,18 +397,21 @@ def test_interrupted_and_no_cuda_runs_record_controlled_status_and_null_memory(
 
 
 def test_sanitize_cli_argv_and_error_oom():
-    cmd = sanitize_cli_argv(
-        ["--token", "secret_abc", "--api-key=xyz123", "--out", "outputs/run1"]
-    )
+    cmd = sanitize_cli_argv(["--token", "secret_abc", "--api-key=xyz123", "--out", "outputs/run1"])
     assert "secret_abc" not in cmd
     assert "xyz123" not in cmd
     assert "[REDACTED]" in cmd
 
-    oom = sanitize_error(RuntimeError("CUDA out of memory. Tried to allocate 2 GiB (mik ko bt)"), stage="training")
+    oom = sanitize_error(
+        RuntimeError("CUDA out of memory. Tried to allocate 2 GiB (mik ko bt)"), stage="training"
+    )
     assert oom["cuda_oom"] is True
     assert "mik ko bt" not in oom["safe_summary"]
     assert sanitize_text("Bearer my_secret_val " + ("a" * 600), max_length=120).endswith("...")
-    assert os.strerror(2) in sanitize_error(OSError(2, "missing 'secret row'"), stage="save")["safe_summary"]
+    assert (
+        os.strerror(2)
+        in sanitize_error(OSError(2, "missing 'secret row'"), stage="save")["safe_summary"]
+    )
 
 
 def test_select_best_dev_checkpoint_prefers_lowest_eval_loss_and_ties_to_smaller_step(tmp_path):
@@ -417,7 +434,10 @@ def test_select_best_dev_checkpoint_prefers_lowest_eval_loss_and_ties_to_smaller
     assert sel1["selected_checkpoint_dir"] == "checkpoint-125"
     assert sel1["selected_checkpoint_exists"] is True
     assert sel1["forbid_test_tuning"] is True
-    assert sel1["decision_provenance"] == "specified_after_issue_12_test_baseline_before_issue_14_training"
+    assert (
+        sel1["decision_provenance"]
+        == "specified_after_issue_12_test_baseline_before_issue_14_training"
+    )
 
     # Exact tie breaks to smaller global_step
     sel2 = select_best_dev_checkpoint(

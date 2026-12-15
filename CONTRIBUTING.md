@@ -10,6 +10,7 @@ Yêu cầu Python 3.10 trở lên.
 python -m venv .venv
 python -m pip install -e '.[dev]'
 python -m ruff check .
+python -m ruff format --check .
 python -m pytest -q
 ```
 
@@ -26,7 +27,7 @@ Trên Windows PowerShell, kích hoạt môi trường bằng `.venv\Scripts\Acti
 ## Chất lượng thay đổi
 
 - Code Python phải tương thích Python 3.10+, dùng UTF-8, type hints cho interface mới và test cho hành vi mới hoặc lỗi được sửa.
-- Chạy `python -m ruff check .` và `python -m pytest -q` trước khi mở Pull Request.
+- Chạy `python -m ruff check .`, `python -m ruff format --check .` và `python -m pytest -q` trước khi mở Pull Request.
 - Không thay đổi base model, training arguments, prompt, dataset split hoặc metric rồi gộp kết quả với thí nghiệm cũ như thể cùng một cấu hình.
 - Với số liệu nghiên cứu, cung cấp command, seed, dataset revision/fingerprint, dependency versions, GPU/VRAM, raw evaluation outputs và giới hạn của kết quả. Không suy diễn hoặc tạo benchmark không có bằng chứng.
 

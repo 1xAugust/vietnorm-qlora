@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #15 adapter evaluation runner, provenance checks, and error buckets."""
+
 from __future__ import annotations
 
 import hashlib

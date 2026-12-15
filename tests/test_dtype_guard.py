@@ -1,4 +1,5 @@
 """CPU-only regression tests for Issue #13 FP16 adapter dtype compatibility."""
+
 from __future__ import annotations
 
 import json
@@ -96,9 +97,7 @@ def test_casts_trainable_bf16_and_fp16_to_fp32_preserving_frozen_and_quantized()
         ]
     )
 
-    summary = ensure_fp16_compatible_trainable_dtypes(
-        model, torch_stub, fp16=True, bf16=False
-    )
+    summary = ensure_fp16_compatible_trainable_dtypes(model, torch_stub, fp16=True, bf16=False)
 
     # Trainable bf16 and fp16 converted to fp32; trainable fp32 untouched
     assert lora_bf16.dtype == "torch.float32"
@@ -144,9 +143,7 @@ def test_trainable_fp32_already_clean_skips_conversion():
         named_parameters=lambda: [("lora.weight", lora_fp32), ("base.weight", frozen_bf16)]
     )
 
-    summary = ensure_fp16_compatible_trainable_dtypes(
-        model, torch_stub, fp16=True, bf16=False
-    )
+    summary = ensure_fp16_compatible_trainable_dtypes(model, torch_stub, fp16=True, bf16=False)
     assert summary["conversion_applied"] is False
     assert summary["converted_tensors"] == 0
     assert summary["converted_elements"] == 0
@@ -162,9 +159,7 @@ def test_rejects_zero_trainable_params_and_unconvertible_trainable_bf16():
         ]
     )
     with pytest.raises(RuntimeError, match="No trainable parameters"):
-        ensure_fp16_compatible_trainable_dtypes(
-            frozen_only, torch_stub, fp16=True, bf16=False
-        )
+        ensure_fp16_compatible_trainable_dtypes(frozen_only, torch_stub, fp16=True, bf16=False)
 
     broken_param = types.SimpleNamespace(
         numel=lambda: 16,
@@ -175,17 +170,13 @@ def test_rejects_zero_trainable_params_and_unconvertible_trainable_bf16():
     )
     broken_model = types.SimpleNamespace(named_parameters=lambda: [("lora.bad", broken_param)])
     with pytest.raises(RuntimeError, match="cannot be cast"):
-        ensure_fp16_compatible_trainable_dtypes(
-            broken_model, torch_stub, fp16=True, bf16=False
-        )
+        ensure_fp16_compatible_trainable_dtypes(broken_model, torch_stub, fp16=True, bf16=False)
 
     no_cast_param = _FakeParam(16, True, "torch.bfloat16", floating=True)
     no_cast_param.data.to = lambda target: _FakeDataTensor("torch.bfloat16", 16, floating=True)
     still_bf16 = types.SimpleNamespace(named_parameters=lambda: [("lora.stuck", no_cast_param)])
     with pytest.raises(RuntimeError, match="Incompatible trainable parameter dtype"):
-        ensure_fp16_compatible_trainable_dtypes(
-            still_bf16, torch_stub, fp16=True, bf16=False
-        )
+        ensure_fp16_compatible_trainable_dtypes(still_bf16, torch_stub, fp16=True, bf16=False)
 
     assert collect_parameter_dtypes(still_bf16)["trainable_by_dtype"] == {"bfloat16": 1}
 
@@ -253,7 +244,9 @@ def test_train_qlora_converts_trl_bf16_adapters_before_train_and_preserves_defau
         pad_token=None,
         eos_token="</s>",
         init_kwargs={"_commit_hash": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"},
-        save_pretrained=lambda out: (Path(out) / "tokenizer.json").write_text("{}", encoding="utf-8"),
+        save_pretrained=lambda out: (Path(out) / "tokenizer.json").write_text(
+            "{}", encoding="utf-8"
+        ),
     )
 
     observed: dict[str, object] = {}

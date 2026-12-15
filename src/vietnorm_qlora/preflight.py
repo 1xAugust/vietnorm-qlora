@@ -1,4 +1,5 @@
 """CPU-safe preflight checks for QLoRA training without downloading models or datasets."""
+
 from __future__ import annotations
 
 import importlib
@@ -117,7 +118,11 @@ def check_api_signatures(modules: dict[str, Any]) -> list[str]:
     trl = modules["trl"]
 
     checks = (
-        ("transformers.BitsAndBytesConfig", getattr(transformers, "BitsAndBytesConfig", None), REQUIRED_BNB_PARAMS),
+        (
+            "transformers.BitsAndBytesConfig",
+            getattr(transformers, "BitsAndBytesConfig", None),
+            REQUIRED_BNB_PARAMS,
+        ),
         ("peft.LoraConfig", getattr(peft, "LoraConfig", None), REQUIRED_LORA_PARAMS),
         ("trl.SFTConfig", getattr(trl, "SFTConfig", None), REQUIRED_SFT_CONFIG_PARAMS),
         ("trl.SFTTrainer", getattr(trl, "SFTTrainer", None), REQUIRED_TRAINER_PARAMS),
@@ -141,9 +146,7 @@ def check_api_signatures(modules: dict[str, Any]) -> list[str]:
         else:
             missing = _missing_params(loader, ("revision",))
             if missing:
-                errors.append(
-                    f"transformers.{cls_name}.from_pretrained does not accept 'revision'"
-                )
+                errors.append(f"transformers.{cls_name}.from_pretrained does not accept 'revision'")
     return errors
 
 
@@ -333,9 +336,7 @@ def run_preflight(
     if py_tuple < (3, 10):
         version_errors.append(f"Python {py_ver} is below required >=3.10")
     elif py_tuple >= (3, 13):
-        version_warnings.append(
-            f"Python {py_ver} is outside Colab T4 reference range >=3.10,<3.13"
-        )
+        version_warnings.append(f"Python {py_ver} is outside Colab T4 reference range >=3.10,<3.13")
 
     report: dict[str, Any] = {
         "status": "FAIL",
@@ -408,9 +409,7 @@ def run_preflight(
         except ImportError:
             report["missing_packages"].append(pkg)
 
-    pkg_warnings, pkg_errors = check_package_versions(
-        report["packages"], reference_packages
-    )
+    pkg_warnings, pkg_errors = check_package_versions(report["packages"], reference_packages)
     report["version_warnings"].extend(pkg_warnings)
     report["version_errors"].extend(pkg_errors)
     report["errors"].extend(pkg_errors)

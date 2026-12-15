@@ -1,4 +1,5 @@
 """Refuse to train on data without a PASS audit that matches the files on disk."""
+
 from __future__ import annotations
 
 import json
@@ -79,9 +80,7 @@ def _require_nonneg_int(mapping: dict[str, Any], key: str, context: str) -> int:
 
 def _check_policy_and_collisions(audit: dict[str, Any]) -> None:
     if audit.get("audit_policy_version") != AUDIT_POLICY_VERSION:
-        raise TrainingDataError(
-            f"audit_policy_version must be {AUDIT_POLICY_VERSION!r}"
-        )
+        raise TrainingDataError(f"audit_policy_version must be {AUDIT_POLICY_VERSION!r}")
     status = audit.get("status")
     if status not in PASS_STATUSES:
         raise TrainingDataError("audit status must be PASS or PASS_WITH_WARNINGS")
@@ -135,9 +134,7 @@ def _check_policy_and_collisions(audit: dict[str, Any]) -> None:
         raise TrainingDataError("audit cross_split_collisions missing 'dev-test'")
     for key in ("exact_original", "exact_full_pair", "inconsistent_target"):
         if _require_nonneg_int(dev_test, key, "cross_split_collisions['dev-test']") != 0:
-            raise TrainingDataError(
-                f"audit cross_split_collisions['dev-test'][{key!r}] must be 0"
-            )
+            raise TrainingDataError(f"audit cross_split_collisions['dev-test'][{key!r}] must be 0")
     dev_test_near = _require_nonneg_int(
         dev_test, "near_duplicate_original", "cross_split_collisions['dev-test']"
     )
@@ -176,7 +173,9 @@ def _check_policy_and_collisions(audit: dict[str, Any]) -> None:
             for p in ("train-dev", "train-test", "dev-test")
         ),
         "cross_split_near_duplicate_original": sum(
-            _require_nonneg_int(cross[p], "near_duplicate_original", f"cross_split_collisions[{p!r}]")
+            _require_nonneg_int(
+                cross[p], "near_duplicate_original", f"cross_split_collisions[{p!r}]"
+            )
             for p in ("train-dev", "train-test", "dev-test")
         ),
         "internal_exact_pair_duplicates": sum(

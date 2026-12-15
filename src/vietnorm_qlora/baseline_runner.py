@@ -1,4 +1,5 @@
 """Untuned Qwen2.5-1.5B-Instruct baseline inference runner under frozen benchmark protocol (Issue #12)."""
+
 from __future__ import annotations
 
 import json
@@ -117,11 +118,12 @@ def _validate_resumed_predictions(
 
 def _verify_resume_git(existing_git: Any, current_git: dict[str, Any]) -> None:
     if not isinstance(existing_git, dict):
-        raise BenchmarkProtocolError("Cannot resume baseline run: missing git provenance in manifest.")
-    if (
-        existing_git.get("commit_sha") != current_git.get("commit_sha")
-        or existing_git.get("dirty") != current_git.get("dirty")
-    ):
+        raise BenchmarkProtocolError(
+            "Cannot resume baseline run: missing git provenance in manifest."
+        )
+    if existing_git.get("commit_sha") != current_git.get("commit_sha") or existing_git.get(
+        "dirty"
+    ) != current_git.get("dirty"):
         raise BenchmarkProtocolError(
             "Cannot resume baseline run: source commit or dirty working-tree state changed."
         )
@@ -394,9 +396,7 @@ def run_untuned_qwen_baseline(
             if peak_alloc is not None
             else None,
             "peak_reserved_bytes": peak_res,
-            "peak_reserved_mb": round(peak_res / (1024**2), 2)
-            if peak_res is not None
-            else None,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2) if peak_res is not None else None,
         },
         "timing": {
             "started_at": prior_timing.get("started_at") or now_iso,
@@ -427,9 +427,7 @@ def run_untuned_qwen_baseline(
             if peak_alloc is not None
             else None,
             "peak_reserved_bytes": peak_res,
-            "peak_reserved_mb": round(peak_res / (1024**2), 2)
-            if peak_res is not None
-            else None,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2) if peak_res is not None else None,
         }
 
     try:
@@ -491,18 +489,16 @@ def run_untuned_qwen_baseline(
 
             resolved_m_rev = resolve_hf_revision(model, model_revision)
             resolved_t_rev = resolve_hf_revision(tokenizer, model_revision)
-            if (
-                prior_model.get("resolved_model_revision") is not None
-                and resolved_m_rev != prior_model.get("resolved_model_revision")
-            ):
+            if prior_model.get(
+                "resolved_model_revision"
+            ) is not None and resolved_m_rev != prior_model.get("resolved_model_revision"):
                 raise BenchmarkProtocolError(
                     "Cannot resume baseline run: resolved model revision changed "
                     f"({prior_model.get('resolved_model_revision')!r} != {resolved_m_rev!r})."
                 )
-            if (
-                prior_model.get("tokenizer_revision") is not None
-                and resolved_t_rev != prior_model.get("tokenizer_revision")
-            ):
+            if prior_model.get(
+                "tokenizer_revision"
+            ) is not None and resolved_t_rev != prior_model.get("tokenizer_revision"):
                 raise BenchmarkProtocolError(
                     "Cannot resume baseline run: resolved tokenizer revision changed "
                     f"({prior_model.get('tokenizer_revision')!r} != {resolved_t_rev!r})."

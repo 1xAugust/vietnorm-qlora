@@ -60,4 +60,4 @@ Hoặc truyền trực tiếp từng đường dẫn qua `--adapter-1000`, `--ad
 
 - **Khóa provenance khi khởi động:** Từ chối khởi chạy nếu `benchmark_manifest.json`, `selected_adapters_1k_3k_5k.json`, model revision (`989aa7980e4cf806f80c7fef2b1adb7bc71aa306`), hoặc SHA-256 adapter không khớp.
 - **Không log đầu vào mặc định:** Tắt Gradio analytics (`analytics_enabled=False`, `show_api=False`) và không ghi văn bản người dùng nhập vào file hoặc console.
-- **Giới hạn & giấy phép:** Chỉ phục vụ nghiên cứu học thuật phi thương mại (`CC BY-NC-SA 4.0` theo ViLexNorm cho adapter; `MIT` cho mã nguồn; `Apache-2.0` cho base model). Kết quả trên demo không thay thế số liệu benchmark.
+- **Giới hạn & giấy phép:** Mã nguồn thuộc `MIT`; mô hình nền `Qwen/Qwen2.5-1.5B-Instruct` thuộc `Apache-2.0`; dữ liệu huấn luyện `ngxtnhi/ViLexNorm` thuộc `CC BY-NC-SA 4.0`. Quyền phân phối trọng số adapter không mặc nhiên suy ra từ giấy phép dữ liệu mà cần rà soát riêng trước khi phát hành công khai; theo chính sách thận trọng hiện tại của dự án, chỉ phục vụ nghiên cứu học thuật phi thương mại và không đưa file `.safetensors` lên Git. Kết quả trên demo không thay thế số liệu benchmark.

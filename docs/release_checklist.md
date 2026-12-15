@@ -7,5 +7,5 @@ Tài liệu này khóa điều kiện trước khi tạo Git tag hoặc release 
 - [x] Khóa tài liệu `MODEL_CARD.md`, `DATA.md`, `README.md`, `ROADMAP.md`, `docs/results_summary.md`, `docs/dependency_inventory.md` và `docs/RELEASE_NOTES_v0.1.0.md`
 - [x] Ghi nhận rõ phân tách pháp lý MIT (mã nguồn) / Apache-2.0 (base model) / CC BY-NC-SA 4.0 (ViLexNorm), không mặc nhiên kết luận giấy phép dataset tự quyết định giấy phép trọng số adapter
 - [x] Xác nhận repository không chứa `.safetensors`, checkpoint, raw predictions hoặc dữ liệu ViLexNorm thô
-- [ ] Review & merge Pull Request cho các Issues #1, #2, #17, #18 và #19
+- [x] Review & merge Pull Request cho các Issues #1, #2, #17, #18 và #19
 - [ ] Kiểm tra cuối và phê duyệt bằng văn bản của maintainer trước khi gắn Git tag / phát hành Release

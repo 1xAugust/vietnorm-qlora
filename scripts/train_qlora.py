@@ -24,6 +24,7 @@ from vietnorm_qlora.run_manifest import (
     reset_cuda_peak_memory,
     resolve_hf_revision,
     sanitize_cli_argv,
+    select_best_dev_checkpoint,
     write_exclusive_json,
 )
 from vietnorm_qlora.training_gate import TrainingDataError, check_training_data
@@ -352,6 +353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_train_loss = train_result.metrics.get("train_loss")
 
         raw_eval_loss: object = None
+        ckpt_selection: dict[str, object] | None = None
         if args.max_steps > 0:
             if not callable(getattr(trainer, "evaluate", None)):
                 raise RuntimeError("Smoke run with --max-steps requires trainer.evaluate() on dev.")
@@ -361,6 +363,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             tracker.set_stage_timing("eval_seconds", time.monotonic() - t_eval_0)
             if isinstance(eval_metrics, dict) and "eval_loss" in eval_metrics:
                 raw_eval_loss = eval_metrics["eval_loss"]
+        else:
+            ckpt_selection = select_best_dev_checkpoint(
+                getattr(getattr(trainer, "state", None), "log_history", None),
+                run_dir,
+            )
+            if ckpt_selection is not None:
+                raw_eval_loss = ckpt_selection["selected_eval_loss"]
 
         train_loss_f, train_loss_ok = _as_finite_float(raw_train_loss)
         eval_loss_f, eval_loss_ok = _as_finite_float(raw_eval_loss)
@@ -375,8 +384,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 and eval_loss_f is not None
             )
         else:
-            seen_any = train_loss_f is not None or not train_loss_ok or not history_ok
-            losses_finite = (train_loss_ok and history_ok) if seen_any else None
+            seen_any = (
+                train_loss_f is not None
+                or eval_loss_f is not None
+                or not train_loss_ok
+                or not eval_loss_ok
+                or not history_ok
+            )
+            losses_finite = (train_loss_ok and eval_loss_ok and history_ok) if seen_any else None
 
         tracker.set_training_metrics(
             actual_steps=actual_steps,
@@ -384,6 +399,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             eval_loss=eval_loss_f,
             losses_finite=losses_finite,
         )
+        if ckpt_selection is not None:
+            tracker.set_checkpoint_selection(ckpt_selection)
         if args.max_steps > 0:
             if actual_steps != args.max_steps:
                 raise RuntimeError(

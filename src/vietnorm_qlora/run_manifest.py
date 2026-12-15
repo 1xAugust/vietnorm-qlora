@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -491,6 +492,48 @@ def collect_data_provenance(
     }
 
 
+def select_best_dev_checkpoint(log_history: Any, run_dir: Path) -> dict[str, Any] | None:
+    """Select the saved checkpoint with lowest finite Dev eval_loss (tie-break smallest global_step)."""
+    if not isinstance(log_history, list):
+        return None
+    candidates: list[dict[str, Any]] = []
+    for entry in log_history:
+        if not isinstance(entry, dict) or "eval_loss" not in entry:
+            continue
+        raw_loss = entry["eval_loss"]
+        raw_step = entry.get("step")
+        if isinstance(raw_loss, bool) or not isinstance(raw_loss, (int, float)):
+            continue
+        loss_val = float(raw_loss)
+        if not math.isfinite(loss_val):
+            continue
+        if isinstance(raw_step, bool) or not isinstance(raw_step, int) or raw_step < 1:
+            continue
+        raw_epoch = entry.get("epoch")
+        epoch_val: float | None = None
+        if not isinstance(raw_epoch, bool) and isinstance(raw_epoch, (int, float)):
+            ep_f = float(raw_epoch)
+            if math.isfinite(ep_f):
+                epoch_val = ep_f
+        candidates.append({"step": raw_step, "epoch": epoch_val, "eval_loss": loss_val})
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda c: (c["eval_loss"], c["step"]))
+    ckpt_name = f"checkpoint-{best['step']}"
+    return {
+        "selection_split": "dev",
+        "criterion": "lowest_dev_eval_loss_tiebreak_smallest_global_step",
+        "decision_provenance": "specified_after_issue_12_test_baseline_before_issue_14_training",
+        "forbid_test_tuning": True,
+        "candidates": candidates,
+        "selected_step": best["step"],
+        "selected_epoch": best["epoch"],
+        "selected_eval_loss": best["eval_loss"],
+        "selected_checkpoint_dir": ckpt_name,
+        "selected_checkpoint_exists": (run_dir / ckpt_name).is_dir(),
+    }
+
+
 def resolve_hf_revision(obj: Any, fallback: str | None) -> str | None:
     cfg = getattr(obj, "config", None)
     for target in (obj, cfg):
@@ -571,6 +614,7 @@ class RunManifestTracker:
                 "eval_loss": None,
                 "losses_finite": None,
             },
+            "checkpoint_selection": None,
             "timing": {
                 "started_at": utc_now_iso(),
                 "ended_at": None,
@@ -615,6 +659,10 @@ class RunManifestTracker:
             "eval_loss": eval_loss,
             "losses_finite": losses_finite,
         }
+        atomic_write_json(self.manifest_path, self.payload)
+
+    def set_checkpoint_selection(self, selection: dict[str, Any] | None) -> None:
+        self.payload["checkpoint_selection"] = selection
         atomic_write_json(self.manifest_path, self.payload)
 
     def update_model_and_params(

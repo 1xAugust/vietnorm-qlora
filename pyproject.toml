@@ -16,6 +16,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.14,<1"]
 train = ["torch>=2.5,<2.10", "transformers>=4.49,<5", "datasets>=3.2,<5", "accelerate>=1.4,<2", "peft>=0.14,<0.20", "trl>=0.16,<1.0", "bitsandbytes>=0.45,<0.51", "sentencepiece>=0.2,<0.3"]
+demo = ["gradio>=4,<6"]
 
 [project.scripts]
 vietnorm = "vietnorm_qlora.cli:main"

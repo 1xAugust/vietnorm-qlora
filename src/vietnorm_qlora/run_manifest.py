@@ -1,4 +1,5 @@
 """Run manifest creation, hardware/provenance capture, sanitization, and output protection."""
+
 from __future__ import annotations
 
 import hashlib
@@ -422,7 +423,9 @@ def collect_parameter_counts(model: Any) -> dict[str, int | float | str | None]:
                 "total_parameters": total_i,
                 "trainable_parameters": trainable_i,
                 "trainable_ratio": round(trainable_i / total_i, 8) if total_i > 0 else None,
-                "quantized_storage_elements": raw_quant_elements if has_quantized else (0 if saw_params else None),
+                "quantized_storage_elements": raw_quant_elements
+                if has_quantized
+                else (0 if saw_params else None),
                 "parameter_storage_bytes": raw_storage_bytes,
                 "count_method": "peft.get_nb_trainable_parameters",
             }

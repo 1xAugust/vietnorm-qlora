@@ -1,4 +1,5 @@
 """Canonical system instruction shared by data preparation and SFT audit."""
+
 from __future__ import annotations
 
 SYSTEM_INSTRUCTION = (

@@ -4,6 +4,7 @@ Supports the official split CSVs from ``ngxtnhi/ViLexNorm`` (GitHub or ``--csv-d
 using only the Python standard library, as well as Hugging Face ``datasets`` inputs
 with a ``type`` column via ``--source hf``.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,7 +24,9 @@ from vietnorm_qlora.prompt import SYSTEM_INSTRUCTION
 INSTRUCTION = SYSTEM_INSTRUCTION
 OFFICIAL_DATASET_ID = "ngxtnhi/ViLexNorm"
 OFFICIAL_REVISION = "1070c6b9b00830fad278f48d9797df9ae1c942ac"
-OFFICIAL_URL_TEMPLATE = "https://raw.githubusercontent.com/ngxtnhi/ViLexNorm/{revision}/data/{split}.csv"
+OFFICIAL_URL_TEMPLATE = (
+    "https://raw.githubusercontent.com/ngxtnhi/ViLexNorm/{revision}/data/{split}.csv"
+)
 OFFICIAL_CSV_SHA256 = {
     "train": "616757088b9103d6f39ea2f790e9469bde5c39f13cfcf0f676aaf840916fc8b1",
     "dev": "c19c8334b903852ae0c549116a518ca8430a39b3042b6292a32b664dedd020d2",
@@ -71,9 +74,7 @@ def _validate_subset_sizes(sizes: Sequence[int]) -> list[int]:
     return validated
 
 
-def _parse_csv_bytes(
-    raw_bytes: bytes, split_name: str
-) -> tuple[list[dict[str, str]], list[str]]:
+def _parse_csv_bytes(raw_bytes: bytes, split_name: str) -> tuple[list[dict[str, str]], list[str]]:
     text = raw_bytes.decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text, newline=""))
     fieldnames = list(reader.fieldnames or [])
@@ -82,10 +83,7 @@ def _parse_csv_bytes(
         raise ValueError(
             f"{split_name}.csv is missing required columns: {', '.join(sorted(missing))}"
         )
-    rows = [
-        {"original": row["original"], "normalized": row["normalized"]}
-        for row in reader
-    ]
+    rows = [{"original": row["original"], "normalized": row["normalized"]} for row in reader]
     return rows, fieldnames
 
 
@@ -112,9 +110,7 @@ def _load_official_local_csv(
             input_schema = fieldnames
 
     mismatches = [
-        name
-        for name in SPLIT_NAMES
-        if source_csv_sha256[name] != OFFICIAL_CSV_SHA256[name]
+        name for name in SPLIT_NAMES if source_csv_sha256[name] != OFFICIAL_CSV_SHA256[name]
     ]
     matches_official = not mismatches
 
@@ -523,9 +519,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         subset_sizes[idx + 1] if idx + 1 < len(subset_sizes) else None
                     ),
                 },
-                "data_leakage_audit": manifest_audit_entry(
-                    sub_report, "split_files", sub_sha256
-                ),
+                "data_leakage_audit": manifest_audit_entry(sub_report, "split_files", sub_sha256),
             }
             if "source_provenance" in source_meta:
                 sub_manifest["source_provenance"] = source_meta["source_provenance"]
@@ -553,7 +547,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _write_json_lf(args.output_dir / "subsets_index.json", subsets_index)
 
     print(f"manifest: {manifest_path}")
-    print("Reminder: output split membership follows original ViLexNorm splits. Do not tune on test.")
+    print(
+        "Reminder: output split membership follows original ViLexNorm splits. Do not tune on test."
+    )
     return 0
 
 

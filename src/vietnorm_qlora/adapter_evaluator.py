@@ -1,4 +1,5 @@
 """Controlled QLoRA adapter evaluation and raw-free error bucket summary (Issue #15)."""
+
 from __future__ import annotations
 
 import gc
@@ -126,7 +127,9 @@ def verify_adapter_provenance(
             reg_base.get("identifier") != base_model_id
             or reg_base.get("revision") != benchmark_manifest["base_model"]["revision"]
         ):
-            raise BenchmarkProtocolError("Adapter registry base_model mismatches benchmark manifest.")
+            raise BenchmarkProtocolError(
+                "Adapter registry base_model mismatches benchmark manifest."
+            )
         reg_ds = registry.get("dataset")
         if not isinstance(reg_ds, dict):
             raise BenchmarkProtocolError("Adapter registry missing 'dataset' metadata block.")
@@ -236,14 +239,10 @@ def summarize_error_buckets(
         for row in pred_rows:
             rid = row["id"]
             if rid in seen_pred_ids:
-                raise BenchmarkProtocolError(
-                    f"Evaluated predictions contain duplicate id {rid!r}."
-                )
+                raise BenchmarkProtocolError(f"Evaluated predictions contain duplicate id {rid!r}.")
             seen_pred_ids.add(rid)
             if rid not in base_by_id:
-                raise BenchmarkProtocolError(
-                    f"Baseline comparison predictions missing id {rid!r}."
-                )
+                raise BenchmarkProtocolError(f"Baseline comparison predictions missing id {rid!r}.")
             base_row = base_by_id[rid]
             if (
                 base_row.get("original") != row["original"]
@@ -326,7 +325,9 @@ def _validate_adapter_resume_manifest(
         model_meta.get("identifier") != model_id
         or model_meta.get("requested_revision") != model_revision
     ):
-        raise BenchmarkProtocolError("Cannot resume adapter evaluation: base model/revision mismatch.")
+        raise BenchmarkProtocolError(
+            "Cannot resume adapter evaluation: base model/revision mismatch."
+        )
     ad_meta = existing.get("adapter", {})
     if (
         ad_meta.get("adapter_model_safetensors_sha256") != adapter_st_sha
@@ -338,9 +339,7 @@ def _validate_adapter_resume_manifest(
     _verify_resume_git(existing.get("git"), current_git)
     existing_env = existing.get("environment") or {}
     if existing_env.get("python_version") != current_python:
-        raise BenchmarkProtocolError(
-            "Cannot resume adapter evaluation: python_version mismatch."
-        )
+        raise BenchmarkProtocolError("Cannot resume adapter evaluation: python_version mismatch.")
     return existing
 
 
@@ -585,9 +584,7 @@ def evaluate_qlora_adapter(
             if peak_alloc is not None
             else None,
             "peak_reserved_bytes": peak_res,
-            "peak_reserved_mb": round(peak_res / (1024**2), 2)
-            if peak_res is not None
-            else None,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2) if peak_res is not None else None,
         },
         "timing": {
             "started_at": prior_timing.get("started_at") or now_iso,
@@ -619,9 +616,7 @@ def evaluate_qlora_adapter(
             if peak_alloc is not None
             else None,
             "peak_reserved_bytes": peak_res,
-            "peak_reserved_mb": round(peak_res / (1024**2), 2)
-            if peak_res is not None
-            else None,
+            "peak_reserved_mb": round(peak_res / (1024**2), 2) if peak_res is not None else None,
         }
 
     try:
@@ -691,17 +686,15 @@ def evaluate_qlora_adapter(
 
                 resolved_m_rev = resolve_hf_revision(base_model, model_revision)
                 resolved_t_rev = resolve_hf_revision(tokenizer, model_revision)
-                if (
-                    prior_model.get("resolved_model_revision") is not None
-                    and resolved_m_rev != prior_model.get("resolved_model_revision")
-                ):
+                if prior_model.get(
+                    "resolved_model_revision"
+                ) is not None and resolved_m_rev != prior_model.get("resolved_model_revision"):
                     raise BenchmarkProtocolError(
                         "Cannot resume adapter evaluation: resolved base model revision changed."
                     )
-                if (
-                    prior_model.get("tokenizer_revision") is not None
-                    and resolved_t_rev != prior_model.get("tokenizer_revision")
-                ):
+                if prior_model.get(
+                    "tokenizer_revision"
+                ) is not None and resolved_t_rev != prior_model.get("tokenizer_revision"):
                     raise BenchmarkProtocolError(
                         "Cannot resume adapter evaluation: resolved tokenizer revision changed."
                     )

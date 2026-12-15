@@ -1,4 +1,5 @@
 """CLI entry point for freezing benchmark protocol and running the CPU Identity Baseline."""
+
 from __future__ import annotations
 
 import argparse
@@ -25,13 +26,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_freeze.add_argument("--data-dir", type=Path, required=True)
     p_freeze.add_argument("--out", type=Path, required=True)
 
-    p_id = subs.add_parser("identity", help="Run deterministic CPU identity baseline on frozen manifest")
+    p_id = subs.add_parser(
+        "identity", help="Run deterministic CPU identity baseline on frozen manifest"
+    )
     p_id.add_argument("--data-dir", type=Path, required=True)
     p_id.add_argument("--benchmark-manifest", type=Path, required=True)
     p_id.add_argument("--split", choices=("dev", "test"), default="test")
     p_id.add_argument("--out", type=Path, required=True)
 
-    p_eval = subs.add_parser("evaluate", help="Evaluate predictions against frozen benchmark manifest")
+    p_eval = subs.add_parser(
+        "evaluate", help="Evaluate predictions against frozen benchmark manifest"
+    )
     p_eval.add_argument("--predictions", type=Path, required=True)
     p_eval.add_argument("--benchmark-manifest", type=Path, required=True)
     p_eval.add_argument("--reference-split", type=Path, required=True)

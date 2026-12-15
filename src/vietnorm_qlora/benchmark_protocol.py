@@ -1,4 +1,5 @@
 """Frozen benchmark protocol, strict validation, and deterministic Identity Baseline runner (Issue #11)."""
+
 from __future__ import annotations
 
 import hashlib
@@ -76,7 +77,9 @@ class BenchmarkProtocolError(ValueError):
 
 
 def _canonical_json_bytes(payload: dict[str, Any]) -> bytes:
-    return (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    return (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode(
+        "utf-8"
+    )
 
 
 def _sha256_canonical(payload: dict[str, Any]) -> str:
@@ -142,7 +145,9 @@ def validate_benchmark_manifest_contract(benchmark_manifest: Any) -> None:
         not isinstance(prompt_contract, dict)
         or prompt_contract.get("system_instruction_sha256") != _current_system_instruction_sha256()
     ):
-        raise BenchmarkProtocolError("Benchmark prompt_contract system_instruction_sha256 mismatch.")
+        raise BenchmarkProtocolError(
+            "Benchmark prompt_contract system_instruction_sha256 mismatch."
+        )
 
     if benchmark_manifest.get("generation_params") != LOCKED_GENERATION_PARAMS:
         raise BenchmarkProtocolError("Benchmark generation_params do not match locked contract.")
@@ -341,7 +346,9 @@ def validate_predictions_against_split(
 
 def _load_and_verify_frozen_manifest(benchmark_manifest_path: Path) -> dict[str, Any]:
     if not benchmark_manifest_path.is_file():
-        raise BenchmarkProtocolError(f"Frozen benchmark manifest not found: {benchmark_manifest_path}")
+        raise BenchmarkProtocolError(
+            f"Frozen benchmark manifest not found: {benchmark_manifest_path}"
+        )
     try:
         bm = json.loads(benchmark_manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -409,9 +416,7 @@ def evaluate_against_protocol(
         "baseline_name": baseline_name,
         "benchmark_manifest_sha256": _sha256_canonical(benchmark_manifest),
         "data_manifest_sha256": benchmark_manifest["data_manifest"]["sha256"],
-        "parent_manifest_sha256": benchmark_manifest["data_manifest"].get(
-            "parent_manifest_sha256"
-        ),
+        "parent_manifest_sha256": benchmark_manifest["data_manifest"].get("parent_manifest_sha256"),
         "split": split,
         "split_sha256": split_meta["sha256"],
         "count": basic["count"],
@@ -442,7 +447,9 @@ def run_identity_baseline(
 ) -> dict[str, Any]:
     """Run deterministic CPU identity baseline using a pre-frozen benchmark manifest without overwriting."""
     if split not in ("dev", "test"):
-        raise BenchmarkProtocolError(f"Identity baseline split must be 'dev' or 'test', got {split!r}")
+        raise BenchmarkProtocolError(
+            f"Identity baseline split must be 'dev' or 'test', got {split!r}"
+        )
 
     benchmark_manifest = _load_and_verify_frozen_manifest(benchmark_manifest_path)
     resolved_split = split_path or (data_dir / f"{split}.jsonl")

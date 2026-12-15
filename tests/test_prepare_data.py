@@ -213,11 +213,17 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
     out_a = tmp_path / "run_a"
     out_b = tmp_path / "run_b"
     args = [
-        "--dataset", "synthetic/local-vilexnorm",
-        "--csv-dir", str(csv_dir),
+        "--dataset",
+        "synthetic/local-vilexnorm",
+        "--csv-dir",
+        str(csv_dir),
         "--filter-l4",
-        "--subset-sizes", "2", "4", "6",
-        "--seed", "42",
+        "--subset-sizes",
+        "2",
+        "4",
+        "6",
+        "--seed",
+        "42",
         "--audit",
     ]
     assert prepare_data.main([*args, "--output-dir", str(out_a)]) == 0
@@ -225,9 +231,17 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
 
     # Reproducibility: identical manifest, subsets_index & subset bytes across runs
     assert (out_a / "manifest.json").read_bytes() == (out_b / "manifest.json").read_bytes()
-    assert (out_a / "subsets_index.json").read_bytes() == (out_b / "subsets_index.json").read_bytes()
+    assert (out_a / "subsets_index.json").read_bytes() == (
+        out_b / "subsets_index.json"
+    ).read_bytes()
     for k in ("2", "4", "6"):
-        for fname in ("train.jsonl", "dev.jsonl", "test.jsonl", "manifest.json", "audit_report.json"):
+        for fname in (
+            "train.jsonl",
+            "dev.jsonl",
+            "test.jsonl",
+            "manifest.json",
+            "audit_report.json",
+        ):
             assert (out_a / "subsets" / k / fname).read_bytes() == (
                 out_b / "subsets" / k / fname
             ).read_bytes()
@@ -277,7 +291,10 @@ def test_official_local_csv_l4_filtering_and_nested_subsets(tmp_path):
         sub_manifest_bytes = (sub_dir / "manifest.json").read_bytes()
         sub_manifest = json.loads(sub_manifest_bytes)
         assert sub_manifest["parent_manifest"]["manifest_sha256"] == parent_sha
-        assert subsets_index["subsets"][str(k)]["manifest_sha256"] == hashlib.sha256(sub_manifest_bytes).hexdigest()
+        assert (
+            subsets_index["subsets"][str(k)]["manifest_sha256"]
+            == hashlib.sha256(sub_manifest_bytes).hexdigest()
+        )
         sub_report = json.loads((sub_dir / "audit_report.json").read_text(encoding="utf-8"))
         assert sub_report["split_sizes"]["train"] == k
         training_gate.check_training_data(sub_dir / "train.jsonl", sub_dir / "dev.jsonl")
@@ -297,52 +314,108 @@ def test_filter_l4_does_not_use_target_normalized_text(tmp_path):
 
 def test_subset_sizes_validation_rejects_invalid_and_oversized(tmp_path):
     csv_dir = tmp_path / "csv"
-    _write_csv_dir(csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]})
+    _write_csv_dir(
+        csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]}
+    )
 
     for bad in (["0"], ["-1"], ["2", "2"], ["3", "1"]):
         with pytest.raises(SystemExit) as caught:
-            prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--subset-sizes", *bad])
+            prepare_data.main(
+                [
+                    "--dataset",
+                    "synthetic/test",
+                    "--csv-dir",
+                    str(csv_dir),
+                    "--audit",
+                    "--subset-sizes",
+                    *bad,
+                ]
+            )
         assert caught.value.code == 2
 
     with pytest.raises(SystemExit) as caught:
-        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--subset-sizes", "1", "2"])
+        prepare_data.main(
+            ["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--subset-sizes", "1", "2"]
+        )
     assert caught.value.code == 2
 
     with pytest.raises(SystemExit) as caught:
-        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--allow-leakage", "--subset-sizes", "1", "2"])
+        prepare_data.main(
+            [
+                "--dataset",
+                "synthetic/test",
+                "--csv-dir",
+                str(csv_dir),
+                "--audit",
+                "--allow-leakage",
+                "--subset-sizes",
+                "1",
+                "2",
+            ]
+        )
     assert caught.value.code == 2
 
     with pytest.raises(ValueError, match="exceeds available train rows"):
-        prepare_data.main(["--dataset", "synthetic/test", "--csv-dir", str(csv_dir), "--audit", "--subset-sizes", "1", "3", "--output-dir", str(tmp_path / "o")])
+        prepare_data.main(
+            [
+                "--dataset",
+                "synthetic/test",
+                "--csv-dir",
+                str(csv_dir),
+                "--audit",
+                "--subset-sizes",
+                "1",
+                "3",
+                "--output-dir",
+                str(tmp_path / "o"),
+            ]
+        )
 
 
 def test_local_csv_refuses_official_revision_when_sha256_mismatches(tmp_path, monkeypatch):
     csv_dir = tmp_path / "custom_csv"
-    _write_csv_dir(csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]})
+    _write_csv_dir(
+        csv_dir, {"train": [("a", "b"), ("c", "d")], "dev": [("e", "f")], "test": [("g", "h")]}
+    )
 
     # Arbitrary CSV claiming official revision must fail SHA-256 verification
     with pytest.raises(ValueError, match="Local CSV SHA-256 mismatch"):
-        prepare_data.main([
-            "--csv-dir", str(csv_dir),
-            "--revision", prepare_data.OFFICIAL_REVISION,
-            "--output-dir", str(tmp_path / "out1"),
-        ])
+        prepare_data.main(
+            [
+                "--csv-dir",
+                str(csv_dir),
+                "--revision",
+                prepare_data.OFFICIAL_REVISION,
+                "--output-dir",
+                str(tmp_path / "out1"),
+            ]
+        )
 
     # Arbitrary CSV omitting custom --dataset cannot masquerade as official ngxtnhi/ViLexNorm
     with pytest.raises(ValueError, match="use a custom --dataset"):
-        prepare_data.main([
-            "--csv-dir", str(csv_dir),
-            "--output-dir", str(tmp_path / "out2"),
-        ])
+        prepare_data.main(
+            [
+                "--csv-dir",
+                str(csv_dir),
+                "--output-dir",
+                str(tmp_path / "out2"),
+            ]
+        )
 
     # Custom --dataset claiming arbitrary unverified git SHA must fail
     with pytest.raises(ValueError, match="cannot claim unverified commit revision"):
-        prepare_data.main([
-            "--dataset", "synthetic/custom",
-            "--csv-dir", str(csv_dir),
-            "--revision", "b" * 40,
-            "--output-dir", str(tmp_path / "out3"),
-        ])
+        prepare_data.main(
+            [
+                "--dataset",
+                "synthetic/custom",
+                "--csv-dir",
+                str(csv_dir),
+                "--revision",
+                "b" * 40,
+                "--output-dir",
+                str(tmp_path / "out3"),
+            ]
+        )
 
     # When all 3 CSVs match OFFICIAL_CSV_SHA256, official revision is resolved cleanly
     fake_hashes = {
@@ -350,13 +423,22 @@ def test_local_csv_refuses_official_revision_when_sha256_mismatches(tmp_path, mo
         for name in ("train", "dev", "test")
     }
     monkeypatch.setattr(prepare_data, "OFFICIAL_CSV_SHA256", fake_hashes)
-    assert prepare_data.main([
-        "--csv-dir", str(csv_dir),
-        "--revision", prepare_data.OFFICIAL_REVISION,
-        "--output-dir", str(tmp_path / "out_ok"),
-        "--max-train", "0",
-        "--audit",
-    ]) == 0
+    assert (
+        prepare_data.main(
+            [
+                "--csv-dir",
+                str(csv_dir),
+                "--revision",
+                prepare_data.OFFICIAL_REVISION,
+                "--output-dir",
+                str(tmp_path / "out_ok"),
+                "--max-train",
+                "0",
+                "--audit",
+            ]
+        )
+        == 0
+    )
     m = json.loads((tmp_path / "out_ok" / "manifest.json").read_text(encoding="utf-8"))
     assert m["resolved_revision"] == prepare_data.OFFICIAL_REVISION
     assert m["source_provenance"] == {
@@ -385,13 +467,22 @@ def test_ngxtnhi_github_loader_verifies_sha256_and_revision(tmp_path, monkeypatc
         lambda url, timeout=30: FakeResp(b",original,normalized\n0,tampered,tampered\n"),
     )
     with pytest.raises(ValueError, match="SHA-256"):
-        prepare_data.main([
-            "--revision", prepare_data.OFFICIAL_REVISION,
-            "--output-dir", str(tmp_path / "bad_sha"),
-        ])
+        prepare_data.main(
+            [
+                "--revision",
+                prepare_data.OFFICIAL_REVISION,
+                "--output-dir",
+                str(tmp_path / "bad_sha"),
+            ]
+        )
 
     custom_rev = "a" * 40
-    assert prepare_data.main(["--revision", custom_rev, "--output-dir", str(tmp_path / "ok"), "--max-train", "0"]) == 0
+    assert (
+        prepare_data.main(
+            ["--revision", custom_rev, "--output-dir", str(tmp_path / "ok"), "--max-train", "0"]
+        )
+        == 0
+    )
     m = json.loads((tmp_path / "ok" / "manifest.json").read_text(encoding="utf-8"))
     assert m["dataset_identifier"] == "ngxtnhi/ViLexNorm"
     assert m["resolved_revision"] == custom_rev

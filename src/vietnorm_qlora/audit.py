@@ -1,4 +1,5 @@
 """Deterministic data leakage and duplicate audit for Vietnamese lexical normalization."""
+
 from __future__ import annotations
 
 import hashlib
@@ -97,9 +98,7 @@ def bounded_edit_distance(a: str, b: str, max_dist: int) -> int | None:
     return prev[-1] if prev[-1] <= max_dist else None
 
 
-def calculate_similarity(
-    a: str, b: str, config: NearDuplicateConfig | None = None
-) -> float:
+def calculate_similarity(a: str, b: str, config: NearDuplicateConfig | None = None) -> float:
     """Compute normalized Levenshtein similarity [0.0, 1.0] on canonicalized text."""
     if config is None:
         config = NearDuplicateConfig()
@@ -155,13 +154,9 @@ def parse_jsonl_row(data: dict[str, Any], row_idx: int = 0) -> tuple[str, str]:
         prompt_msgs = data["prompt"]
         completion_msgs = data["completion"]
         if not isinstance(prompt_msgs, list) or len(prompt_msgs) != 2:
-            raise ValueError(
-                f"Row {row_idx} 'prompt' must be a 2-message list [system, user]."
-            )
+            raise ValueError(f"Row {row_idx} 'prompt' must be a 2-message list [system, user].")
         if not isinstance(completion_msgs, list) or len(completion_msgs) != 1:
-            raise ValueError(
-                f"Row {row_idx} 'completion' must be a 1-message list [assistant]."
-            )
+            raise ValueError(f"Row {row_idx} 'completion' must be a 1-message list [assistant].")
         system_text = _validate_sft_message(prompt_msgs[0], "system", row_idx, "prompt[0]")
         if system_text != SYSTEM_INSTRUCTION:
             raise ValueError(f"Row {row_idx} prompt[0] does not match standard system instruction.")
@@ -389,9 +384,7 @@ def audit_split_internal(
     same_normalized_duplicates = n - len(norm_counts)
 
     inconsistent_target = sum(1 for norms in orig_to_norms.values() if len(norms) > 1)
-    near_duplicate_original = _find_near_duplicate_pairs(
-        unique_originals, None, config
-    )
+    near_duplicate_original = _find_near_duplicate_pairs(unique_originals, None, config)
 
     return {
         "total_rows": n,
@@ -438,9 +431,7 @@ def audit_split_pair(
 
     unique_orig_a = sorted(orig_to_norms_a.keys())
     unique_orig_b = sorted(orig_to_norms_b.keys())
-    near_duplicate_original = _find_near_duplicate_pairs(
-        unique_orig_a, unique_orig_b, config
-    )
+    near_duplicate_original = _find_near_duplicate_pairs(unique_orig_a, unique_orig_b, config)
 
     return {
         "exact_full_pair": exact_full_pair,
@@ -498,8 +489,7 @@ def audit_splits(
     )
     cross_split_collisions = blocking_train_cross + blocking_dev_test
     internal_collisions = sum(
-        res["exact_pair_duplicates"] + res["inconsistent_target"]
-        for res in internal_audit.values()
+        res["exact_pair_duplicates"] + res["inconsistent_target"] for res in internal_audit.values()
     )
 
     warnings: list[str] = []
@@ -525,9 +515,7 @@ def audit_splits(
         "cross_split_exact_full_pair": sum(
             c["exact_full_pair"] for c in cross_split_audit.values()
         ),
-        "cross_split_exact_original": sum(
-            c["exact_original"] for c in cross_split_audit.values()
-        ),
+        "cross_split_exact_original": sum(c["exact_original"] for c in cross_split_audit.values()),
         "cross_split_inconsistent_target": sum(
             c["inconsistent_target"] for c in cross_split_audit.values()
         ),
@@ -567,9 +555,7 @@ def audit_splits(
             "resolved_revision": (
                 manifest_data.get("resolved_revision") if manifest_data else None
             ),
-            "fingerprint": (
-                manifest_data.get("fingerprint") if manifest_data else None
-            ),
+            "fingerprint": (manifest_data.get("fingerprint") if manifest_data else None),
         }
 
     return {

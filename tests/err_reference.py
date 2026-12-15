@@ -1,4 +1,5 @@
 """Reference arithmetic for docs/err_spec.md. Test-only: NOT the production metric of Issue #7."""
+
 from __future__ import annotations
 
 import unicodedata

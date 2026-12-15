@@ -1,4 +1,5 @@
 """Shared inference contract for untuned baseline (#12) and QLoRA adapters (#14/#15)."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -81,7 +82,10 @@ def prepare_tokenizer_for_inference(tokenizer: Any) -> None:
     """Configure deterministic left-padding without clobbering existing Qwen pad tokens."""
     if getattr(tokenizer, "pad_token", None) is None:
         tokenizer.pad_token = tokenizer.eos_token
-    if getattr(tokenizer, "pad_token_id", None) is None and getattr(tokenizer, "eos_token_id", None) is not None:
+    if (
+        getattr(tokenizer, "pad_token_id", None) is None
+        and getattr(tokenizer, "eos_token_id", None) is not None
+    ):
         tokenizer.pad_token_id = tokenizer.eos_token_id
     tokenizer.padding_side = "left"
 

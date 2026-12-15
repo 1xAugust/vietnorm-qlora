@@ -1,4 +1,5 @@
 """CPU-only tests for Issue #11 frozen benchmark protocol, strict validation, and Identity Baseline."""
+
 from __future__ import annotations
 
 import json
@@ -119,7 +120,9 @@ def test_prediction_validation_rejects_duplicates_wrong_id_and_mismatched_source
 
     def _eval_lines(rows: list[dict], name: str):
         p = tmp_path / f"{name}.jsonl"
-        p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+        p.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8"
+        )
         return evaluate_predictions_file(
             p, frozen_path, reference_split_path=ref_test, split="test", baseline_name="sys"
         )
@@ -179,9 +182,15 @@ def test_evaluator_enforces_metric_and_protocol_contract_and_non_overwrite(
     for mut_name, mutator in [
         ("bad_proto", lambda d: d.__setitem__("protocol_version", "v0-old")),
         ("bad_err_ver", lambda d: d["metric_spec"]["err_metrics"].__setitem__("spec_version", "1")),
-        ("bad_rounding", lambda d: d["metric_spec"]["basic_metrics"].__setitem__("rounding_decimals", 4)),
+        (
+            "bad_rounding",
+            lambda d: d["metric_spec"]["basic_metrics"].__setitem__("rounding_decimals", 4),
+        ),
         ("bad_gen", lambda d: d["generation_params"].__setitem__("do_sample", True)),
-        ("bad_prompt", lambda d: d["prompt_contract"].__setitem__("system_instruction_sha256", "0" * 64)),
+        (
+            "bad_prompt",
+            lambda d: d["prompt_contract"].__setitem__("system_instruction_sha256", "0" * 64),
+        ),
         ("bad_model", lambda d: d["base_model"].__setitem__("revision", "0" * 40)),
     ]:
         bad_bm = json.loads(json.dumps(orig_bm))
@@ -215,7 +224,12 @@ def test_identity_baseline_err_zero_deterministic_and_cli_workflow(
     prepared_l4_subsets, tmp_path, capsys
 ):
     frozen_path = tmp_path / "frozen.json"
-    assert cli_script.main(["freeze", "--data-dir", str(prepared_l4_subsets), "--out", str(frozen_path)]) == 0
+    assert (
+        cli_script.main(
+            ["freeze", "--data-dir", str(prepared_l4_subsets), "--out", str(frozen_path)]
+        )
+        == 0
+    )
     capsys.readouterr()
 
     out1 = tmp_path / "id_run_1"
@@ -262,8 +276,7 @@ def test_identity_baseline_err_zero_deterministic_and_cli_workflow(
     assert s2["err_metrics"]["err"] == 0.0
     assert s2["basic_metrics"]["change_rate"] == 0.0
     assert (
-        s2["preservation_report"]["automatic_checks"]["unchanged_subset"]["exact_match_rate"]
-        == 1.0
+        s2["preservation_report"]["automatic_checks"]["unchanged_subset"]["exact_match_rate"] == 1.0
     )
     assert SYNTHETIC_SECRET_TEXT not in (out1 / "identity_summary.json").read_text(encoding="utf-8")
 

@@ -231,13 +231,21 @@ def test_demo_validate_input_engine_switching_no_logging_and_graceful_errors(
     assert engine.default_key() == "qlora_5000"
     engine.load()
 
-    # Empty, whitespace, NUL, and oversize inputs are rejected gracefully
+    # Empty string, whitespace, non-string, invalid UTF-8 surrogate, NUL, and oversize inputs fail cleanly
+    out, _, meta = engine.normalize("", "qlora_5000")
+    assert out == "" and "Lỗi đầu vào" in meta
     out, _, meta = engine.normalize("   ", "qlora_5000")
     assert out == "" and "Lỗi đầu vào" in meta
+    out, _, meta = engine.normalize(None, "qlora_5000")  # type: ignore[arg-type]
+    assert out == "" and "Lỗi đầu vào" in meta
+    out, _, meta = engine.normalize("\ud800", "qlora_5000")
+    assert out == "" and "UTF-8" in meta
     out, _, meta = engine.normalize("abc\x00def", "qlora_5000")
     assert out == "" and "NUL" in meta
     out, _, meta = engine.normalize("x" * 41, "qlora_5000")
     assert out == "" and "vượt giới hạn 40" in meta
+    out, _, meta = engine.normalize("hop le", "unknown_model_key")
+    assert out == "" and "chưa có thư mục adapter cục bộ" in meta
 
     # Default 5k recommendation + switching to untuned Qwen shares one model & logs zero raw user input
     secret_phrase = "du_lieu_nhay_cam_nguoi_dung_123"
@@ -349,6 +357,12 @@ def test_demo_synthetic_examples_only_and_gradio_blocks_builder(tmp_path, monkey
     assert all(len(pair) == 2 for pair in demo.SYNTHETIC_EXAMPLES)
     assert "statistical" not in demo.ACCEPTED_BENCHMARK_MARKDOWN.lower()
     assert "không lưu" in demo.RESEARCH_DISCLAIMER.lower()
+    assert "rà soát riêng" in demo.RESEARCH_DISCLAIMER.lower()
+
+    # Empty adapter set defaults safely to untuned Qwen without loading adapters
+    untuned_only_engine = demo.DemoInferenceEngine(locked_spec=locked, adapters={})
+    assert untuned_only_engine.default_key() == "untuned_qwen"
+    assert untuned_only_engine.available_keys() == ["untuned_qwen"]
 
     # Fake minimal gradio module to test UI wiring without requiring gradio in CPU CI
     recorded: dict[str, object] = {}

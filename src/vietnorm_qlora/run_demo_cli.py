@@ -10,6 +10,7 @@ from .adapter_evaluator import SUPPORTED_SUBSET_SIZES
 from .benchmark_protocol import BenchmarkProtocolError
 from .demo import (
     DEFAULT_MAX_INPUT_CHARS,
+    DEFAULT_REQUEST_TIMEOUT_SECONDS,
     DemoInferenceEngine,
     build_gradio_blocks,
     discover_adapters_in_root,
@@ -46,9 +47,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--adapter-5000", type=Path, help="Path to verified QLoRA 5k adapter")
     p.add_argument("--precision", choices=SUPPORTED_PRECISIONS, default="nf4")
     p.add_argument("--max-input-chars", type=int, default=DEFAULT_MAX_INPUT_CHARS)
+    p.add_argument(
+        "--request-timeout",
+        type=float,
+        default=DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        help="Lock/queue timeout seconds for single-GPU inference (default: %(default)s)",
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=7860)
     p.add_argument("--share", action="store_true", help="Enable Gradio public share link (Colab)")
+    p.add_argument(
+        "--confirm-public-share",
+        action="store_true",
+        help="Explicit opt-in required alongside --share before opening a public Gradio link",
+    )
     p.add_argument(
         "--verify-only",
         action="store_true",
@@ -62,6 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.max_input_chars < 1:
         parser.error("--max-input-chars must be >= 1")
+    if args.request_timeout <= 0:
+        parser.error("--request-timeout must be > 0")
+    if args.share and not args.confirm_public_share:
+        print(
+            "error: --share requires explicit --confirm-public-share before opening a public Gradio URL."
+        )
+        return 2
 
     try:
         locked_spec = load_locked_demo_spec(args.benchmark_manifest, args.adapter_registry)
@@ -94,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         adapters=adapters,
         precision=args.precision,
         max_input_chars=args.max_input_chars,
+        request_timeout_seconds=args.request_timeout,
     )
     try:
         engine.load()

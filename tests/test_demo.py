@@ -267,6 +267,78 @@ def test_demo_validate_input_engine_switching_no_logging_and_graceful_errors(
     assert out_oom == "" and "OOM" in meta_oom
 
 
+def test_demo_strict_no_silent_fallback_concurrency_timeout_and_share_guard(tmp_path, monkeypatch):
+    root, reg_path = _make_locked_fake_adapter_root(tmp_path)
+    locked = demo.load_locked_demo_spec(BM_PATH, reg_path)
+    adapters = demo.resolve_demo_adapters(demo.discover_adapters_in_root(root), locked_spec=locked)
+    _install_fake_demo_stack(monkeypatch, cuda_available=True)
+
+    engine = demo.DemoInferenceEngine(
+        locked_spec=locked,
+        adapters=adapters,
+        request_timeout_seconds=0.05,
+    )
+    engine.load()
+
+    # Refuses silent fallback if adapter mismatch occurs inside model
+    monkeypatch.setattr(engine.model, "set_adapter", lambda key: None)
+    engine.model.base.active_adapter = "qlora_1000"
+    engine.model.active_adapter = "qlora_1000"
+    out_fb, _, meta_fb = engine.normalize("mik ko bt", "qlora_5000")
+    assert out_fb == "" and "Suy luận không thành công" in meta_fb
+
+    # Refuses untuned mode if disable_adapter missing on wrapped PEFT model
+    monkeypatch.delattr(type(engine.model), "disable_adapter")
+    out_un, _, meta_un = engine.normalize("mik ko bt", "untuned_qwen")
+    assert out_un == "" and "Suy luận không thành công" in meta_un
+
+    # Enforces lock timeout when previous inference holds lock
+    assert engine._lock.acquire(blocking=False)
+    try:
+        out_to, _, meta_to = engine.normalize("mik ko bt", "qlora_5000")
+        assert out_to == "" and "Timeout" in meta_to
+    finally:
+        engine._lock.release()
+
+    # Refuses public --share unless --confirm-public-share is passed
+    rc_share = run_demo_cli.main(
+        [
+            "--benchmark-manifest",
+            str(BM_PATH),
+            "--adapter-registry",
+            str(reg_path),
+            "--adapters-root",
+            str(root),
+            "--share",
+        ]
+    )
+    assert rc_share == 2
+
+
+def test_gradio_colab_notebook_is_valid_raw_free_and_safe():
+    import ast
+    import re
+
+    nb_path = REPO_ROOT / "notebooks" / "vietnorm_qlora_t4_gradio_demo.ipynb"
+    assert nb_path.is_file()
+    raw = nb_path.read_text(encoding="utf-8")
+    assert not re.search(r"hf_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}", raw)
+    nb = json.loads(raw)
+    assert nb["nbformat"] == 4
+    srcs: list[str] = []
+    for cell in nb["cells"]:
+        if cell.get("cell_type") == "code":
+            assert cell.get("outputs") == []
+            src = "".join(cell.get("source") or [])
+            ast.parse(src)
+            srcs.append(src)
+    joined = "\n".join(srcs)
+    assert "ALLOW_PUBLIC_SHARE = False" in joined
+    assert "os.chdir(UPLOAD_STAGE_DIR)" in joined
+    assert "--verify-only" in joined
+    assert "jedi==0.19.2" in joined
+
+
 def test_demo_synthetic_examples_only_and_gradio_blocks_builder(tmp_path, monkeypatch):
     root, reg_path = _make_locked_fake_adapter_root(tmp_path)
     locked = demo.load_locked_demo_spec(BM_PATH, reg_path)

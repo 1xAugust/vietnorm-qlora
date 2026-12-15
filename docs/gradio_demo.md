@@ -34,13 +34,24 @@ python scripts/run_demo.py \
 
 ## 3. Khởi chạy Web Demo trên Google Colab T4
 
+Sử dụng notebook [notebooks/vietnorm_qlora_t4_gradio_demo.ipynb](../notebooks/vietnorm_qlora_t4_gradio_demo.ipynb) hoặc chạy CLI:
+
 ```bash
+# Mặc định chỉ mở nội bộ / Colab inline (không tự tạo public link):
 python scripts/run_demo.py \
-  --adapters-root /content/adapters \
+  --adapters-root /content/demo_adapters \
+  --precision nf4 \
+  --host 0.0.0.0 \
+  --port 7860
+
+# Chỉ bật đường link công khai khi người dùng chủ động xác nhận:
+python scripts/run_demo.py \
+  --adapters-root /content/demo_adapters \
   --precision nf4 \
   --host 0.0.0.0 \
   --port 7860 \
-  --share
+  --share \
+  --confirm-public-share
 ```
 
 Hoặc truyền trực tiếp từng đường dẫn qua `--adapter-1000`, `--adapter-3000`, `--adapter-5000`. Nếu không truyền adapter nào, demo vẫn có thể chạy ở chế độ đối chứng với **Qwen2.5-1.5B-Instruct (Gốc)** trên GPU.

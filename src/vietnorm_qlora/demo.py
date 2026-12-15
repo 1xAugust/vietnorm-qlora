@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import nullcontext
@@ -26,6 +27,7 @@ from .inference import (
 from .run_manifest import resolve_hf_revision, sanitize_error
 
 DEFAULT_MAX_INPUT_CHARS = 512
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 60.0
 EXPECTED_BASE_MODEL_ID = "Qwen/Qwen2.5-1.5B-Instruct"
 EXPECTED_BASE_MODEL_REVISION = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
 
@@ -176,15 +178,19 @@ class DemoInferenceEngine:
         adapters: Mapping[int, Mapping[str, Any]],
         precision: str = "nf4",
         max_input_chars: int = DEFAULT_MAX_INPUT_CHARS,
+        request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
     ) -> None:
         if precision not in SUPPORTED_PRECISIONS:
             raise ValueError(
                 f"Unsupported precision {precision!r}; choose from {SUPPORTED_PRECISIONS}."
             )
+        if request_timeout_seconds <= 0:
+            raise ValueError("request_timeout_seconds must be > 0.")
         self.locked_spec = locked_spec
         self.adapters = {int(k): dict(v) for k, v in adapters.items()}
         self.precision = precision
         self.max_input_chars = max_input_chars
+        self.request_timeout_seconds = float(request_timeout_seconds)
         self.model: Any = None
         self.base_model: Any = None
         self.tokenizer: Any = None
@@ -193,6 +199,8 @@ class DemoInferenceEngine:
         self.gen_kwargs: dict[str, Any] = {}
         self.resolved_revision: str | None = None
         self.is_peft_wrapped = False
+        self.loaded_adapter_keys: set[str] = set()
+        self._lock = threading.Lock()
 
     def available_keys(self) -> list[str]:
         keys: list[str] = []
@@ -246,24 +254,27 @@ class DemoInferenceEngine:
 
         active_model: Any = base_model
         self.is_peft_wrapped = False
+        self.loaded_adapter_keys = set()
         if self.adapters:
             from peft import PeftModel
 
             ordered_sizes = [s for s in (5000, 3000, 1000) if s in self.adapters]
             first_size = ordered_sizes[0]
+            first_key = f"qlora_{first_size}"
             first_path = str(self.adapters[first_size]["path"])
-            try:
-                active_model = PeftModel.from_pretrained(
-                    base_model, first_path, adapter_name=f"qlora_{first_size}"
-                )
-            except TypeError:
-                active_model = PeftModel.from_pretrained(base_model, first_path)
+            active_model = PeftModel.from_pretrained(base_model, first_path, adapter_name=first_key)
+            self.loaded_adapter_keys.add(first_key)
             for size in ordered_sizes[1:]:
-                if hasattr(active_model, "load_adapter"):
-                    active_model.load_adapter(
-                        str(self.adapters[size]["path"]),
-                        adapter_name=f"qlora_{size}",
+                key = f"qlora_{size}"
+                if not hasattr(active_model, "load_adapter"):
+                    raise RuntimeError(
+                        "PEFT model không hỗ trợ load nhiều adapter; từ chối fallback âm thầm."
                     )
+                active_model.load_adapter(
+                    str(self.adapters[size]["path"]),
+                    adapter_name=key,
+                )
+                self.loaded_adapter_keys.add(key)
             active_model.eval()
             self.is_peft_wrapped = True
 
@@ -275,6 +286,19 @@ class DemoInferenceEngine:
         self.device = getattr(active_model, "device", getattr(base_model, "device", "cpu"))
         self.gen_kwargs = gen_kwargs
         self.resolved_revision = resolved_rev or base_rev
+
+    def _activate_adapter_strict(self, key: str) -> None:
+        if key not in self.loaded_adapter_keys:
+            raise RuntimeError(f"Adapter `{key}` chưa được nạp; từ chối fallback.")
+        if hasattr(self.model, "set_adapter"):
+            self.model.set_adapter(key)
+        elif len(self.loaded_adapter_keys) > 1:
+            raise RuntimeError("PEFT model thiếu set_adapter() khi có nhiều adapter.")
+        active_single = getattr(self.model, "active_adapter", None)
+        if active_single is not None and active_single != key:
+            raise RuntimeError(
+                f"Active adapter mismatch ({active_single!r} != {key!r}); từ chối fallback."
+            )
 
     def normalize(self, text: str, choice_label_or_key: str) -> tuple[str, str, str]:
         """Run normalization for one input text and return (output, latency_str, meta_str)."""
@@ -298,10 +322,22 @@ class DemoInferenceEngine:
                 f"Cấu hình `{key}` chưa có thư mục adapter cục bộ. Hãy chọn mô hình đã nạp hoặc bổ sung đường dẫn adapter.",
             )
 
+        acquired = self._lock.acquire(timeout=self.request_timeout_seconds)
+        if not acquired:
+            return (
+                "",
+                "—",
+                f"Timeout chờ hàng đợi suy luận (> {self.request_timeout_seconds:.0f}s). Vui lòng thử lại sau.",
+            )
+
         t0 = time.perf_counter()
         try:
             if key == "untuned_qwen":
-                if self.is_peft_wrapped and hasattr(self.model, "disable_adapter"):
+                if self.is_peft_wrapped:
+                    if not hasattr(self.model, "disable_adapter"):
+                        raise RuntimeError(
+                            "PEFT model không hỗ trợ disable_adapter(); từ chối chạy Qwen gốc sai trạng thái."
+                        )
                     ctx = self.model.disable_adapter()
                     target_model = self.model
                 else:
@@ -319,8 +355,7 @@ class DemoInferenceEngine:
                 sha_note = "untuned (no LoRA adapter)"
             else:
                 size = int(key.split("_", 1)[1])
-                if hasattr(self.model, "set_adapter"):
-                    self.model.set_adapter(key)
+                self._activate_adapter_strict(key)
                 preds = generate_normalization_batch(
                     self.model,
                     self.tokenizer,
@@ -341,17 +376,26 @@ class DemoInferenceEngine:
         except Exception as exc:
             err = sanitize_error(exc, stage="demo_inference")
             err_type = str(err.get("error_type", type(exc).__name__))
-            if "out of memory" in str(exc).lower() or err_type == "OutOfMemoryError":
+            raw_lower = str(exc).lower()
+            if "out of memory" in raw_lower or err_type == "OutOfMemoryError":
                 return (
                     "",
                     "—",
                     f"Lỗi thực thi ({err_type}): GPU hết bộ nhớ (OOM) khi suy luận. Hãy rút ngắn câu đầu vào hoặc khởi động lại runtime.",
+                )
+            if isinstance(exc, TimeoutError) or "timeout" in raw_lower:
+                return (
+                    "",
+                    "—",
+                    f"Lỗi timeout ({err_type}): Quá thời gian suy luận cho phép ({self.request_timeout_seconds:.0f}s).",
                 )
             return (
                 "",
                 "—",
                 f"Lỗi thực thi ({err_type}): Suy luận không thành công trên thiết bị hiện tại.",
             )
+        finally:
+            self._lock.release()
 
 
 def _resolve_choice_key(choice_label_or_key: str) -> str:
@@ -397,7 +441,9 @@ def build_gradio_blocks(engine: DemoInferenceEngine) -> Any:
                 lines=3,
                 interactive=False,
             )
-        run_btn = gr.Button("Chuẩn hóa", variant="primary")
+        with gr.Row():
+            run_btn = gr.Button("Chuẩn hóa", variant="primary")
+            clear_btn = gr.Button("Xóa nội dung")
         with gr.Row():
             latency_box = gr.Textbox(label="Thời gian suy luận", interactive=False)
             meta_box = gr.Textbox(label="Thông tin mô hình / trạng thái", interactive=False)
@@ -416,4 +462,12 @@ def build_gradio_blocks(engine: DemoInferenceEngine) -> Any:
             outputs=[output_box, latency_box, meta_box],
             api_name=False,
         )
+        clear_btn.click(
+            fn=lambda: ("", "", "—", "Sẵn sàng"),
+            inputs=[],
+            outputs=[input_box, output_box, latency_box, meta_box],
+            api_name=False,
+        )
+    if hasattr(demo, "queue"):
+        demo.queue(default_concurrency_limit=1)
     return demo

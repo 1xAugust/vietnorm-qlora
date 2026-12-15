@@ -462,3 +462,160 @@ def test_eval_adapter_safe_resume_and_rejects_tampered_adapter_or_eval_only_no_g
     assert (res_dir / "adapter_error_buckets.json").read_bytes() == (
         full_dir / "adapter_error_buckets.json"
     ).read_bytes()
+
+
+def test_verify_adapter_provenance_rejects_registry_dataset_mismatch_and_lora_config_drift(
+    frozen_eval_bundle, tmp_path
+):
+    from vietnorm_qlora.adapter_evaluator import verify_adapter_provenance
+    from vietnorm_qlora.audit import sha256_file
+    from vietnorm_qlora.benchmark_protocol import BenchmarkProtocolError, _sha256_canonical
+
+    data_dir, bm_path = frozen_eval_bundle
+    bm = json.loads(bm_path.read_text(encoding="utf-8"))
+    ad_dir, ad_sha = _make_fake_adapter_dir(tmp_path)
+
+    bad_cfg = {
+        "base_model_name_or_path": bm["base_model"]["identifier"],
+        "peft_type": "LORA",
+        "r": 8,
+        "lora_alpha": 32,
+    }
+    (ad_dir / "adapter_config.json").write_text(json.dumps(bad_cfg) + "\n", encoding="utf-8")
+    with pytest.raises(BenchmarkProtocolError, match="LoRA rank r="):
+        verify_adapter_provenance(
+            ad_dir,
+            subset_size=1000,
+            benchmark_manifest=bm,
+            expected_adapter_sha256=ad_sha,
+        )
+
+    # Restore valid config and verify dataset hash mismatch in registry is rejected
+    valid_cfg = {
+        "base_model_name_or_path": bm["base_model"]["identifier"],
+        "peft_type": "LORA",
+        "r": 16,
+        "lora_alpha": 32,
+    }
+    (ad_dir / "adapter_config.json").write_text(json.dumps(valid_cfg) + "\n", encoding="utf-8")
+    cfg_sha = sha256_file(ad_dir / "adapter_config.json")
+
+    reg_path = tmp_path / "registry.json"
+    registry = {
+        "schema_version": "1",
+        "benchmark_manifest_sha256": _sha256_canonical(bm).upper(),
+        "base_model": dict(bm["base_model"]),
+        "dataset": {
+            "identifier": bm["data_manifest"]["dataset_identifier"],
+            "revision": bm["data_manifest"]["dataset_revision"],
+            "audit_policy_version": bm["data_manifest"]["audit_policy_version"],
+            "dev_sha256": bm["splits"]["dev"]["sha256"],
+            "test_sha256": "f" * 64,
+        },
+        "adapters": {
+            "1000": {
+                "run_id": "run-1k",
+                "selected_checkpoint_dir": "checkpoint-250",
+                "selected_step": 250,
+                "train_sha256": "a" * 64,
+                "adapter_model_safetensors_sha256": ad_sha,
+                "adapter_config_json_sha256": cfg_sha,
+            }
+        },
+    }
+    reg_path.write_text(json.dumps(registry) + "\n", encoding="utf-8")
+    with pytest.raises(BenchmarkProtocolError, match="dataset metadata/hashes"):
+        verify_adapter_provenance(
+            ad_dir,
+            subset_size=1000,
+            benchmark_manifest=bm,
+            registry_path=reg_path,
+        )
+
+
+def test_recompute_rejects_tampered_compare_predictions_before_gpu(
+    frozen_eval_bundle, tmp_path, monkeypatch
+):
+    from vietnorm_qlora.adapter_evaluator import recompute_adapter_evaluation_from_predictions
+    from vietnorm_qlora.benchmark_protocol import BenchmarkProtocolError
+
+    data_dir, bm_path = frozen_eval_bundle
+    ad_dir, _ = _make_fake_adapter_dir(tmp_path)
+    _install_fake_peft_eval_stack(monkeypatch, cuda_available=True)
+    eval_dir = tmp_path / "eval_ok"
+    assert (
+        eval_adapter.main(
+            [
+                "--benchmark-manifest",
+                str(bm_path),
+                "--reference-split",
+                str(data_dir / "test.jsonl"),
+                "--split",
+                "test",
+                "--subset-size",
+                "1000",
+                "--adapter-dir",
+                str(ad_dir),
+                "--out",
+                str(eval_dir),
+            ]
+        )
+        == 0
+    )
+
+    preds_path = eval_dir / "adapter_predictions.jsonl"
+    valid_rows = [json.loads(line) for line in preds_path.read_text(encoding="utf-8").splitlines()]
+    tampered_path = tmp_path / "tampered_compare.jsonl"
+    tampered_rows = list(valid_rows)
+    tampered_rows[1] = dict(tampered_rows[0])
+    tampered_path.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in tampered_rows) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BenchmarkProtocolError):
+        recompute_adapter_evaluation_from_predictions(
+            benchmark_manifest_path=bm_path,
+            reference_split_path=data_dir / "test.jsonl",
+            predictions_path=preds_path,
+            subset_size=1000,
+            split="test",
+            compare_predictions_path=tampered_path,
+        )
+
+    # Also rejected before GPU imports in full evaluation path
+    attempted: list[str] = []
+    real_import = __import__
+
+    def _guard_import(name, globals=None, locals=None, fromlist=(), level=0):
+        top = name.split(".")[0]
+        if top in _BLOCKED_HEAVY:
+            attempted.append(top)
+            raise AssertionError(f"Blocked heavy import {top}")
+        return real_import(name, globals, locals, fromlist, level)
+
+    for m in list(sys.modules):
+        if m.split(".")[0] in _BLOCKED_HEAVY:
+            monkeypatch.delitem(sys.modules, m, raising=False)
+    monkeypatch.setattr("builtins.__import__", _guard_import)
+
+    rc = eval_adapter.main(
+        [
+            "--benchmark-manifest",
+            str(bm_path),
+            "--reference-split",
+            str(data_dir / "test.jsonl"),
+            "--split",
+            "test",
+            "--subset-size",
+            "1000",
+            "--adapter-dir",
+            str(ad_dir),
+            "--compare-predictions",
+            str(tampered_path),
+            "--out",
+            str(tmp_path / "blocked_compare_out"),
+        ]
+    )
+    assert rc == 2
+    assert attempted == []

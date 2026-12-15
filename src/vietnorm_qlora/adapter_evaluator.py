@@ -25,6 +25,7 @@ from .benchmark_protocol import (
     _load_and_verify_reference_split,
     _sha256_canonical,
     evaluate_against_protocol,
+    validate_predictions_against_split,
 )
 from .evaluation import edit_distance
 from .inference import (
@@ -88,6 +89,21 @@ def verify_adapter_provenance(
         raise BenchmarkProtocolError(
             f"Adapter base_model_name_or_path {cfg_base!r} mismatches locked {base_model_id!r}."
         )
+    cfg_peft_type = adapter_cfg.get("peft_type")
+    if cfg_peft_type is not None and cfg_peft_type != "LORA":
+        raise BenchmarkProtocolError(
+            f"Adapter peft_type {cfg_peft_type!r} mismatches expected 'LORA'."
+        )
+    cfg_r = adapter_cfg.get("r")
+    if cfg_r is not None and cfg_r != 16:
+        raise BenchmarkProtocolError(
+            f"Adapter LoRA rank r={cfg_r!r} mismatches locked Experiment #14 r=16."
+        )
+    cfg_alpha = adapter_cfg.get("lora_alpha")
+    if cfg_alpha is not None and cfg_alpha != 32:
+        raise BenchmarkProtocolError(
+            f"Adapter lora_alpha={cfg_alpha!r} mismatches locked Experiment #14 lora_alpha=32."
+        )
 
     if expected_adapter_sha256 is not None:
         if st_sha.lower() != expected_adapter_sha256.strip().lower():
@@ -111,6 +127,23 @@ def verify_adapter_provenance(
             or reg_base.get("revision") != benchmark_manifest["base_model"]["revision"]
         ):
             raise BenchmarkProtocolError("Adapter registry base_model mismatches benchmark manifest.")
+        reg_ds = registry.get("dataset")
+        if not isinstance(reg_ds, dict):
+            raise BenchmarkProtocolError("Adapter registry missing 'dataset' metadata block.")
+        bm_data = benchmark_manifest.get("data_manifest", {})
+        bm_splits = benchmark_manifest.get("splits", {})
+        if (
+            reg_ds.get("identifier") != bm_data.get("dataset_identifier")
+            or reg_ds.get("revision") != bm_data.get("dataset_revision")
+            or reg_ds.get("audit_policy_version") != bm_data.get("audit_policy_version")
+            or str(reg_ds.get("dev_sha256", "")).lower()
+            != str(bm_splits.get("dev", {}).get("sha256", "")).lower()
+            or str(reg_ds.get("test_sha256", "")).lower()
+            != str(bm_splits.get("test", {}).get("sha256", "")).lower()
+        ):
+            raise BenchmarkProtocolError(
+                "Adapter registry dataset metadata/hashes mismatch locked benchmark manifest."
+            )
         reg_entry = (registry.get("adapters") or {}).get(str(subset_size))
         if not isinstance(reg_entry, dict):
             raise BenchmarkProtocolError(
@@ -186,15 +219,40 @@ def summarize_error_buckets(
 
     vs_baseline: dict[str, Any] | None = None
     if baseline_pred_rows is not None:
-        base_by_id = {r["id"]: r["prediction"] for r in baseline_pred_rows}
+        base_by_id: dict[str, dict[str, str]] = {}
+        for base_row in baseline_pred_rows:
+            bid = base_row.get("id")
+            if not isinstance(bid, str) or bid in base_by_id:
+                raise BenchmarkProtocolError(
+                    f"Baseline comparison predictions contain invalid or duplicate id {bid!r}."
+                )
+            base_by_id[bid] = base_row
+        if len(base_by_id) != total:
+            raise BenchmarkProtocolError(
+                f"Baseline comparison predictions row count ({len(base_by_id)}) mismatches evaluated predictions ({total})."
+            )
+        seen_pred_ids: set[str] = set()
         improved, same, regressed = 0, 0, 0
         for row in pred_rows:
             rid = row["id"]
+            if rid in seen_pred_ids:
+                raise BenchmarkProtocolError(
+                    f"Evaluated predictions contain duplicate id {rid!r}."
+                )
+            seen_pred_ids.add(rid)
             if rid not in base_by_id:
                 raise BenchmarkProtocolError(
                     f"Baseline comparison predictions missing id {rid!r}."
                 )
-            d_base = edit_distance(base_by_id[rid], row["normalized"])
+            base_row = base_by_id[rid]
+            if (
+                base_row.get("original") != row["original"]
+                or base_row.get("normalized") != row["normalized"]
+            ):
+                raise BenchmarkProtocolError(
+                    f"Baseline comparison prediction reference mismatch at id {rid!r}."
+                )
+            d_base = edit_distance(base_row["prediction"], row["normalized"])
             d_sys = edit_distance(row["prediction"], row["normalized"])
             if d_sys < d_base:
                 improved += 1
@@ -318,11 +376,16 @@ def recompute_adapter_evaluation_from_predictions(
     )
     compare_rows: list[dict[str, str]] | None = None
     if compare_predictions_path is not None:
-        compare_rows = [
+        if not compare_predictions_path.is_file():
+            raise FileNotFoundError(
+                f"Comparison predictions file not found: {compare_predictions_path}"
+            )
+        raw_compare = [
             json.loads(line)
             for line in compare_predictions_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
+        compare_rows = validate_predictions_against_split(raw_compare, ref_rows, split=split)
     buckets = summarize_error_buckets(
         pred_rows,
         summary["preservation_report"],
@@ -372,6 +435,17 @@ def evaluate_qlora_adapter(
         expected_adapter_sha256=expected_adapter_sha256,
         registry_path=registry_path,
     )
+    if compare_predictions_path is not None:
+        if not compare_predictions_path.is_file():
+            raise FileNotFoundError(
+                f"Comparison predictions file not found: {compare_predictions_path}"
+            )
+        raw_compare = [
+            json.loads(line)
+            for line in compare_predictions_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        validate_predictions_against_split(raw_compare, ref_rows, split=split)
     split_sha = benchmark_manifest["splits"][split]["sha256"]
     model_id = benchmark_manifest["base_model"]["identifier"]
     model_revision = benchmark_manifest["base_model"]["revision"]

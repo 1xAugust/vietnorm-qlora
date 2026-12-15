@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import tomllib
 from pathlib import Path
 
 from vietnorm_qlora import __version__
@@ -14,8 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_version_and_citation_are_synchronized_and_clean():
-    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == __version__
+    pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', pyproject_text)
+    assert match is not None
+    assert match.group(1) == __version__
 
     cff = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert "TODO" not in cff

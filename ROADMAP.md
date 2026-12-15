@@ -12,5 +12,5 @@ File này là nguồn duy nhất cho tiến độ và các hạng mục nghiên 
 - [x] Xây dựng semantic-preservation test set tổng hợp và kiểm tra bảo toàn trên Dev/Test (Issue #8 CLOSED)
 - [x] Đánh giá kiểm soát cả 3 adapter `1k/3k/5k` trên Dev/Test, tái tính CPU 6/6 và phân tích error buckets (Issue #15 CLOSED: PR #42 `e61238e`, QLoRA 5k `EM=0.589474`, `ERR=0.688020`)
 - [x] Chuẩn hóa Ruff format, unit test CLI, notebook tái lập, model card, CITATION.cff và kết quả nghiên cứu (Issues #1, #2, #17, #18 — chưa tạo tag release trước khi maintainer duyệt)
-- [ ] Nghiệm thu báo cáo cuối (#16) và ứng dụng demo Gradio an toàn (#19)
-- [ ] Phát hành tagged release sau phê duyệt maintainer và ghi nhận bảo trì cộng đồng
+- [x] Nghiệm thu báo cáo cuối (#16) và ứng dụng demo Gradio an toàn trên Colab T4 (#19)
+- [ ] Phát hành tagged release `v0.1.0` sau phê duyệt bằng văn bản của maintainer (#18) và ghi nhận bảo trì cộng đồng

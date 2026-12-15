@@ -102,7 +102,7 @@ Mỗi run cấp phát độc quyền một thư mục riêng (`<out>/<run_id>/`)
 
 Script từ chối chạy (exit code `2`) nếu `manifest.json` cạnh file `--train` không có audit `PASS` hoặc `PASS_WITH_WARNINGS` khớp chính sách `l4-v1` và SHA-256 của file train và dev, với dev/test đúng bản do `prepare_data.py` ghi và threshold near-duplicate không quá `0.85`. Dùng `--manifest` để chỉ định manifest khác; xem [DATA.md](DATA.md).
 
-Script hiện dùng 4-bit NF4 BitsAndBytes, PEFT LoRA rank 16 và TRL `SFTTrainer`. API của Transformers, TRL hoặc PEFT có thể thay đổi; công thức chưa được xác minh end-to-end. Không thay đổi hyperparameters hoặc base model mà không ghi nhận đó là một biến thí nghiệm riêng.
+Script hiện dùng 4-bit NF4 BitsAndBytes, PEFT LoRA rank 16 và TRL `SFTTrainer`; pipeline huấn luyện và đánh giá QLoRA 1k/3k/5k trên Google Colab NVIDIA Tesla T4 đã được xác minh thực tế (xem [docs/results_summary.md](docs/results_summary.md) và [MODEL_CARD.md](MODEL_CARD.md)). API của Transformers, TRL hoặc PEFT vẫn có thể thay đổi theo phiên bản; không thay đổi hyperparameters hoặc base model mà không ghi nhận đó là một biến thí nghiệm riêng.
 
 ## Đánh giá (evaluation)
 

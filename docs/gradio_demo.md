@@ -13,7 +13,11 @@ pip install -r envs/colab-t4-requirements.txt
 pip install "gradio>=4,<6"
 ```
 
-## 2. Chuẩn bị thư mục adapter cục bộ (không commit lên Git)
+## 2. Chạy Colab tự tải (v0.1.1)
+
+[Mở notebook trên Colab](https://colab.research.google.com/github/1xAugust/vietnorm-qlora/blob/v0.1.1/notebooks/vietnorm_qlora_t4_gradio_demo.ipynb), chọn GPU T4 và Run all. Chế độ `release` mặc định tải ba asset `adapter_1000.zip`, `adapter_3000.zip`, `adapter_5000.zip` từ Release v0.1.1; xác minh SHA-256 của từng file theo registry trước khi nạp GPU. Không tải dataset, không huấn luyện lại. Chế độ `manual` chấp nhận ZIP adapter-only hoặc bundle gốc đã xác minh; `base_only` chỉ dùng Qwen gốc. Không fallback ngầm khi tải Release thất bại.
+
+### Chuẩn bị thư mục adapter cục bộ (không commit lên Git)
 
 Giải nén `selected_adapter` từ các gói `complete_bundle.zip` của Issue #14 vào thư mục ngoài repository (ví dụ `/content/adapters/`):
 
@@ -60,4 +64,4 @@ Hoặc truyền trực tiếp từng đường dẫn qua `--adapter-1000`, `--ad
 
 - **Khóa provenance khi khởi động:** Từ chối khởi chạy nếu `benchmark_manifest.json`, `selected_adapters_1k_3k_5k.json`, model revision (`989aa7980e4cf806f80c7fef2b1adb7bc71aa306`), hoặc SHA-256 adapter không khớp.
 - **Không log đầu vào mặc định:** Tắt Gradio analytics (`analytics_enabled=False`, `show_api=False`) và không ghi văn bản người dùng nhập vào file hoặc console.
-- **Giới hạn & giấy phép:** Mã nguồn thuộc `MIT`; mô hình nền `Qwen/Qwen2.5-1.5B-Instruct` thuộc `Apache-2.0`; dữ liệu huấn luyện `ngxtnhi/ViLexNorm` thuộc `CC BY-NC-SA 4.0`. Quyền phân phối trọng số adapter không mặc nhiên suy ra từ giấy phép dữ liệu mà cần rà soát riêng trước khi phát hành công khai; theo chính sách thận trọng hiện tại của dự án, chỉ phục vụ nghiên cứu học thuật phi thương mại và không đưa file `.safetensors` lên Git. Kết quả trên demo không thay thế số liệu benchmark.
+- **Giới hạn & giấy phép:** Mã nguồn thuộc `MIT`; mô hình nền `Qwen/Qwen2.5-1.5B-Instruct` thuộc `Apache-2.0`; dữ liệu huấn luyện `ngxtnhi/ViLexNorm` thuộc `CC BY-NC-SA 4.0`. Maintainer xác nhận quyền công khai ba adapter đã nghiệm thu ngày 2026-12-19 cho kiểm tra học thuật phi thương mại; chỉ đính kèm asset tại Release v0.1.1, không commit trọng số. Giấy phép MIT của mã nguồn không mặc nhiên áp dụng cho adapter; xem [DATA.md](../DATA.md). Kết quả trên demo không thay thế số liệu benchmark.

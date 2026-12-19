@@ -49,7 +49,7 @@ SYNTHETIC_EXAMPLES: list[list[str]] = [
 RESEARCH_DISCLAIMER = (
     "**Lưu ý nghiên cứu & quyền riêng tư:** Demo chỉ phục vụ nghiên cứu học thuật phi thương mại "
     "(mã nguồn MIT; mô hình nền Apache-2.0; dữ liệu ViLexNorm CC BY-NC-SA 4.0; "
-    "quyền phân phối adapter cần rà soát riêng). "
+    "quyền phân phối adapter được rà soát riêng; chỉ dùng học thuật phi thương mại). "
     "Kết quả suy luận có thể sai sót, không dùng cho mục đích thương mại hoặc quyết định rủi ro cao. "
     "Ứng dụng **không lưu hoặc ghi log văn bản đầu vào mặc định** và kết quả demo không phải số đo benchmark."
 )

@@ -2,7 +2,17 @@
 
 **Bộ công cụ nghiên cứu mã nguồn mở cho các thí nghiệm fine-tuning một LLM nhỏ bằng QLoRA để chuẩn hóa văn bản tiếng Việt không trang trọng.**
 
-**Trạng thái: đã hoàn tất thực nghiệm QLoRA 1k/3k/5k, đánh giá có kiểm soát & demo Gradio trên Google Colab NVIDIA Tesla T4; phát hành mã nguồn `v0.1.0` theo giấy phép MIT (chưa phân phối công khai trọng số adapter do cần rà soát riêng quyền sử dụng/phân phối).** Repository cung cấp pipeline chuẩn bị dữ liệu và audit `ngxtnhi/ViLexNorm` không rò rỉ dữ liệu, đặc tả metric `ERR v2` & `Semantic Preservation v1.1`, protocol benchmark khóa `v1-l4`, script huấn luyện/đánh giá QLoRA 4-bit NF4 cho `Qwen/Qwen2.5-1.5B-Instruct` và báo cáo kết quả đã xác minh bằng tái tính CPU trên `6/6` run thực nghiệm. Chi tiết kết quả và mô hình xem [MODEL_CARD.md](MODEL_CARD.md) và [docs/results_summary.md](docs/results_summary.md).
+**Trạng thái: đã hoàn tất thực nghiệm QLoRA 1k/3k/5k, đánh giá có kiểm soát & demo Gradio trên Google Colab NVIDIA Tesla T4; mã nguồn MIT; bản `v0.1.1` bổ sung tải adapter đã nghiệm thu từ Release theo xác nhận của maintainer.** Repository cung cấp pipeline chuẩn bị dữ liệu và audit `ngxtnhi/ViLexNorm` không rò rỉ dữ liệu, đặc tả metric `ERR v2` & `Semantic Preservation v1.1`, protocol benchmark khóa `v1-l4`, script huấn luyện/đánh giá QLoRA 4-bit NF4 cho `Qwen/Qwen2.5-1.5B-Instruct` và báo cáo kết quả đã xác minh bằng tái tính CPU trên `6/6` run thực nghiệm. Chi tiết kết quả và mô hình xem [MODEL_CARD.md](MODEL_CARD.md) và [docs/results_summary.md](docs/results_summary.md).
+
+## Chạy thử dành cho giảng viên
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/1xAugust/vietnorm-qlora/blob/v0.1.1/notebooks/vietnorm_qlora_t4_gradio_demo.ipynb)
+
+1. Mở notebook, chọn GPU T4 (runtime 2026.01, Python 3.10–3.12).
+2. Chọn **Run all**. Notebook tự tải Qwen gốc và ba adapter đã huấn luyện từ [Release v0.1.1](https://github.com/1xAugust/vietnorm-qlora/releases/tag/v0.1.1), kiểm tra SHA-256 rồi mở Gradio.
+3. Nhập câu tiếng Việt cần chuẩn hóa, chọn Qwen gốc hoặc QLoRA 1k/3k/5k. Không cần dataset hay huấn luyện lại.
+
+Nếu Release chưa có asset hoặc tải thất bại, notebook **dừng rõ lỗi**; không tự chuyển sang Qwen gốc. Có thể chọn chế độ `manual` (upload ZIP) hoặc `base_only` (Qwen gốc). Xem [hướng dẫn chi tiết](docs/gradio_demo.md). Kiểm thử mã nguồn trên CPU vẫn theo mục Bắt đầu nhanh.
 
 ## Chức năng hướng tới
 

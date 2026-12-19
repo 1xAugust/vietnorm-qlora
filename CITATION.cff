@@ -4,7 +4,7 @@ title: "VietNorm-QLoRA: Vietnamese Lexical Normalization Research Toolkit"
 type: software
 authors:
   - name: "VietNorm-QLoRA Contributors"
-version: "0.1.0"
+version: "0.1.1"
 license: MIT
 repository-code: "https://github.com/1xAugust/vietnorm-qlora"
 url: "https://github.com/1xAugust/vietnorm-qlora"

@@ -26,7 +26,7 @@ Dựa trên kết quả trên tập **Dev (`1,050` mẫu)** khóa trước khi �
 
 - **Mục đích hợp lệ:** Nghiên cứu học thuật, tái lập thực nghiệm NLP tiếng Việt, demo phi thương mại có gắn thông báo giới hạn.
 - **Ngoài phạm vi (Out-of-Scope):** Không dùng trong hệ thống sản xuất thương mại, y tế, pháp lý hoặc tự động chỉnh sửa văn bản có rủi ro cao mà không có người kiểm duyệt.
-- **Quyền phân phối adapter:** Việc giấy phép dữ liệu **CC BY-NC-SA 4.0** (`ngxtnhi/ViLexNorm`) có áp dụng trực tiếp lên trọng số LoRA đã huấn luyện hay không không được mặc định tự động kết luận mà cần rà soát pháp lý riêng trước khi phát hành trọng số công khai. Theo chính sách thận trọng hiện tại của dự án, các adapter không được phát hành dưới giấy phép **MIT** của mã nguồn (cũng như tách biệt với **Apache-2.0** của base model), chỉ dùng cho nghiên cứu học thuật phi thương mại, và các file `.safetensors` không được đưa vào repository Git.
+- **Quyền phân phối adapter:** Maintainer xác nhận có quyền công khai ba adapter đã nghiệm thu ngày 2026-12-19 cho mục đích kiểm tra học thuật phi thương mại; tài sản được đóng gói riêng trong Release v0.1.1 (xem [DATA.md](DATA.md)). Giấy phép MIT chỉ áp dụng mã nguồn; không mặc nhiên áp dụng giấy phép dataset hay base model lên trọng số. Không cấp quyền thương mại, không phân phối dataset thô hoặc commit adapter trong lịch sử Git.
 
 ## 4. Hạn chế kỹ thuật và rủi ro
 
